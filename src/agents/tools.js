@@ -90,22 +90,23 @@ export function createTools(config, findingsByKey, ctx) {
       effect("fixer", "fix_finding", key, { phase: "end", attempt, strategy: run.result?.strategy, costUsd: run.costUsd, sessionId: run.sessionId });
 
       if (run.rateLimited) throw reject(key, attempt, "fix", "rate_limited", `model rate limit did not clear after ${run.waitedMinutes} min of backoff`);
-      if (!run.result) {
-        await commitAll(wt.dir, `swirl: attempt ${attempt} (no result line)`);
-        throw reject(key, attempt, "fix", "gate", `Tirion ended without a SWIRL_RESULT line (outcome ${run.outcome}, exit ${run.exitCode})`, "Your answer did not end with the SWIRL_RESULT line. Finish the fix and end with it.");
-      }
-      if (run.result.strategy === "needs-human") {
+      if (run.result?.strategy === "needs-human") {
         throw reject(key, attempt, "fix", "needs_human", run.result.summary ?? "the Fixer could not decide the right behaviour");
       }
-      const commit = await commitAll(wt.dir, `swirl: ${run.result.strategy} for ${f.rule} at ${f.file}:${f.line}${attemptSuffix(attempt)}`);
+      const strategy = run.result?.strategy ?? "unreported";
+      const commit = await commitAll(wt.dir, `swirl: ${strategy} for ${f.rule} at ${f.file}:${f.line}${attemptSuffix(attempt)}`);
       if (commit) ctx.patch(key, { lastCommit: commit });
+      // What counts is the code on the branch, not the answer's last line: a fix that is there goes to the Gatekeeper.
+      if ((await changedFiles(wt.dir, wt.base)).length === 0) {
+        throw reject(key, attempt, "fix", "gate", `no change on the branch (outcome ${run.outcome}, exit ${run.exitCode})`, "No change was made. Fix the finding and add the test, or report needs-human.");
+      }
       return {
         key,
         attempt,
         branch: wt.branch,
         base: wt.base,
-        strategy: run.result.strategy,
-        summary: run.result.summary ?? null,
+        strategy,
+        summary: run.result?.summary ?? null,
         commit: commit ?? entry.lastCommit ?? null,
         diffStat: await diffStat(wt.dir, wt.base),
         tirion: { sessionId: run.sessionId, outcome: run.outcome, exitCode: run.exitCode, costUsd: run.costUsd }
