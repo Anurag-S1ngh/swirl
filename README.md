@@ -1,117 +1,128 @@
 # Swirl
 
-Swirl is a small crew of AI agents that works a night shift on a boring developer chore: fixing *swallowed errors* — empty catch blocks, ignored exceptions, and unhandled or misused promises — in a target codebase (currently a fork of uptime-kuma). It uses SonarQube rules S2486, S108, S4822, and S6544 to find them. Scout ranks the findings by blast radius, Fixer uses Tirion to write a fix plus a test proving the error now surfaces, Gatekeeper runs the tests three times, re-checks SonarQube, and opens a draft PR only if the quality gate passes, and Scribe (coming next) writes the morning report. Every step is checkpointed, so a shift can be killed mid-run and resumed where it stopped.
+**Overnight agents that stop your app failing silently.**
 
-Status: **Phase 1.** The pipeline runs end to end with stubbed side effects (`SWIRL_MODE=stub`). Scout already queries SonarQube for real (or reads a local findings file); the Fixer and Gatekeeper tools only record a stub effect and wait. Live Tirion, GitHub, and test-runner actions come next.
+Swirl is a small crew of AI agents that works a night shift on one boring, risky chore: *swallowed errors* — empty `catch` blocks, ignored exceptions, promises whose rejection disappears. They are the reason a signup silently fails or a notification never goes out and nobody finds out for weeks. SonarQube flags them (rules S2486, S108, S4822, S6544); nobody has time to fix them one by one.
 
-## How it works
+Swirl reads those findings, fixes them one at a time with [Tirion](https://github.com/SonarSource/tirion), proves each fix with a test that forces the failure, re-checks the result with SonarQube, and opens a **draft** PR only when every gate is green. It runs unattended for hours, survives being killed at any moment, and leaves a morning report.
 
+Target in this repo: a fork of [uptime-kuma](https://github.com/louislam/uptime-kuma) — [`Anurag-S1ngh/uptime-kuma`](https://github.com/Anurag-S1ngh/uptime-kuma) (31 swallowed-error findings in `server/`).
+
+## The crew
+
+```mermaid
+flowchart LR
+  SQ[(SonarQube Cloud)] -->|S2486 · S108 · S4822 · S6544| Scout
+  Scout -->|ranked queue| L[(Ledger)]
+  L --> Fixer
+  subgraph "One Omega workflow per attempt (checkpointed after every step)"
+    Fixer["Fixer<br/>fix_finding<br/>(Tirion in a git worktree)"] --> T["Gatekeeper<br/>run_tests<br/>(diff guard · new test ×3 · related tests)"]
+    T --> S["Gatekeeper<br/>sonar_check<br/>(finding gone · nothing new · gate green)"]
+    S --> PR["Gatekeeper<br/>open_pr<br/>(draft only)"]
+  end
+  T -. rejected: feedback .-> Fixer
+  S -. rejected: feedback .-> Fixer
+  PR --> L
+  L --> Scribe["Scribe<br/>morning report"]
 ```
-Scout ──▶ ranked queue in ledger ──▶ per finding: Fixer ──▶ Gatekeeper ──▶ Scribe
-                                         (fix_finding)     (run_tests →      (morning
-                                                            sonar_check →     report,
-                                                            open_pr)          coming next)
-```
 
-- **Scout** pulls open SonarQube issues for the swallowed-error rules and ranks them by blast radius (auth, data, notifications, monitoring, request path, low impact).
-- **Fixer** runs the `fix_finding` tool: Tirion writes the fix and a test that proves the error now surfaces.
-- **Gatekeeper** runs `run_tests` (three runs, rejects flaky or failing results), `sonar_check` (finding gone, no new issues, green gate), and `open_pr` (draft PR, reusing an existing one for the branch).
-- **Scribe** is not built yet: coming next.
+| Agent | What it does |
+| --- | --- |
+| **Scout** | Pulls open swallowed-error issues from SonarQube and ranks them by blast radius: auth > data > notifications > monitoring > request path; logging/analytics last. |
+| **Fixer** | Runs Tirion headless in a fresh git worktree on branch `swirl/<issue-key>`. Tirion reads the code, picks a strategy — **log-and-rethrow**, **log-and-continue** (keep behaviour, stop being silent), **await**, or **needs-human** — and writes a test that forces the failure path and asserts the error now surfaces. |
+| **Gatekeeper** | Nothing reaches a PR without passing every check (below). A rejection goes back to the Fixer *in the same Tirion session* (`--resume`) with the exact reasons, up to 3 attempts. |
+| **Scribe** | Writes the morning report from the ledger (markdown + a one-page HTML report, optional Discord/Slack webhook). A small model (Claude Haiku via Tirion) writes only the summary prose and names the scariest find; every number comes from the ledger. |
 
-Each finding is its own Omega `AgentWorkflowRunner` workflow (`src/workflow.js`):
+### The Gatekeeper's checks
 
-- **Ledger** (`.state/ledger.json`): the ranked queue, each finding's status, and the restart count. It decides what is still pending, so finished work never repeats.
-- **Checkpoints** (`.state/shifts/<shiftId>/checkpoints/<finding>.json`): written atomically after every superstep, before the next step can run. A restart resumes the workflow from the saved checkpoint.
-- **Durable tool journal** (`.state/shifts/<shiftId>/journal/<finding>.json`): Omega's file-backed journal records completed tool calls, so a resume replays their result instead of calling the tool a second time.
-- **Run log** (`runs/<shiftId>.jsonl`): timestamped events for the shift (`shift.started`, `shift.resumed`, `step.done`, `finding.done`, …).
+1. **Diff guard** — only the finding's file and its one new test may change; deny-listed paths (CI workflows, lockfiles, `package.json`, Sonar config, secrets, Dockerfiles) are rejected outright; no `NOSONAR`/`eslint-disable`/`@ts-ignore`; no `.skip`/`.only`; no deleted assertions; no comment-only "fixes"; source diff ≤ 40 lines.
+2. **Tests** — the new test must pass **three runs in a row** (flaky = failed), with coverage recorded. Then every existing test file that loads the changed module runs; a failure only counts as a regression if the same test passes on the untouched base (uptime-kuma has one known pre-existing failure).
+3. **SonarQube, two analyses in parallel:**
+   - `swirl/<key>` (long-lived branch) is diffed issue-by-issue against a **baseline analysis of the base commit made in the same worktree environment**: the finding must be gone, and no new issue may appear anywhere (matched by rule + file + message, so line shifts don't count).
+   - `swirl-gate/<key>` (short-lived branch) gets SonarQube's own **"Sonar way" quality gate** on the change as new code — including coverage of the changed lines, from the test run's lcov report.
+4. **Draft PR** on the fork (never upstream; the repo is always passed explicitly), looked up by branch first so a retry or a restart never opens a duplicate. The PR body carries the proof: strategy, test runs, related tests, SonarQube before/after, gate, attempts.
+
+## Crash-safe by construction
+
+Swirl uses [Omega](https://github.com/future-agi/omega) as a library. Each attempt at a finding is one `AgentWorkflowRunner` workflow made only of tool steps (no model calls inside Omega), so its state is small and exact:
+
+- **Checkpoint after every step** — Omega's `onEvent` hook writes `workflow.checkpointed` atomically (temp file + rename) *before* the next step may start.
+- **Durable tool journal** — `FileOmegaDurableTaskJournalStore` records completed tool calls, so a resumed workflow replays their results instead of calling Tirion, SonarQube or GitHub again.
+- **Idempotent tools** — every tool is marked `idempotent`: a worktree is reset to a recorded commit before work, branches are force-pushed, PRs are found by branch. A step that was *in flight* when the process died can safely run again (Omega refuses to re-run a non-idempotent in-flight step).
+- **Ledger** — the shift's single source of truth: queue, per-finding status, attempts, costs, rejections, results. Written atomically.
+- **Per-shift state** — checkpoints and journals live under `.state/shifts/<shiftId>/`, so a new shift never inherits "already done" from an old one.
+- **Supervisor** — `scripts/night-shift.sh` restarts the shift if the process dies (crash, OOM, `kill -9`); each restart resumes from the ledger.
+
+**Pull the plug** at any moment — `kill -9`, close the laptop lid, yank the power — and start it again: the run log shows `shift.resumed … Resumed at finding 7/31 (…), attempt 2, step=scan`, completed steps are not repeated, and the morning report lists every crash/resume.
+
+## Budgets and honesty
+
+- **Draft PRs only. Swirl never merges.**
+- Max 3 attempts per finding; per-finding and per-shift spend caps (estimated model cost); a hard wall-clock limit. When a budget runs out, the remaining findings are marked `skipped` with the reason — not silently dropped.
+- Rate limits: Tirion runs back off (1, 2, 4 … 30 min) instead of failing; transient GitHub/scanner errors are retried inside the step.
+- **"Needs a human" is a valid outcome.** If Tirion can't tell what the right behaviour is, it changes nothing and says why; the finding is reported as `skipped`.
+- Secrets never reach a log: token-shaped strings and the SonarQube token are redacted from the console and from the committed run log.
+- After the queue is done, the crew stays on duty until its shift ends (`SWIRL_DUTY_HOURS`), patrolling SonarQube for new findings every 30 minutes. Those idle patrols are logged as such.
 
 ## Run it
 
-Requires Node >= 22.18.
+Requires Node ≥ 22.18, [Tirion](https://github.com/SonarSource/tirion) (logged in), `gh` (logged in), a SonarQube Cloud token, and the target cloned next to this repo:
 
 ```bash
+git clone https://github.com/Anurag-S1ngh/uptime-kuma ../targets/uptime-kuma
+(cd ../targets/uptime-kuma && npm ci && node --run build)   # tests need dist/
 npm install
-npm run start:stub
+echo "<sonar token>" > ~/.sonar-token && chmod 600 ~/.sonar-token
 ```
 
-`start:stub` sets `SWIRL_MODE=stub`. Note that Scout still calls SonarQube in stub mode, so it needs a token, or point it at a local findings file:
+One-time SonarQube setup for the target project: make `swirl/*` branches long-lived (Administration → Branches, or `api/settings/set` with `sonar.branch.longLivedBranches.regex=(branch|release)-.*|swirl/.*`).
 
 ```bash
-export SONAR_TOKEN=...                          # or put it in ~/.sonar-token
-export SWIRL_RULES=javascript:S2486,javascript:S108
-export SWIRL_MAX_FINDINGS=3
-npm run start:stub
+npm test                    # 51 tests: guard, SonarQube diff, retries, pull-the-plug, report…
+npm run start:stub          # whole pipeline with fake side effects (no Tirion, no GitHub)
+SWIRL_MAX_FINDINGS=2 npm run start:live         # two real fixes
+SWIRL_DUTY_HOURS=6.5 npm run night-shift        # the real thing, supervised
 ```
 
-Environment variables are read from the process environment; nothing loads `.env` automatically. See `.env.example` for every variable and its default.
-
-Run the tests:
-
-```bash
-npm test
-```
-
-## Pull the plug
-
-Prove the shift survives a hard kill:
-
-1. Start a shift: `npm run start:stub` (stub steps take 1.5s each by default, so there is time to kill one mid-step).
-2. While it is running, kill it: `kill -9 <pid>`, or just close the terminal.
-3. Start it again: `npm run start:stub`.
-4. Look for `shift.resumed` in the shift's log under `runs/`:
-
-   ```bash
-   grep shift.resumed runs/*.jsonl
-   ```
-
-The resumed line reports the restart count, how many findings were done, and the finding and step it picked up at. Completed tool calls are not repeated; the one step that was in flight when the process died runs again, which is safe because every tool is idempotent (work happens on branch `swirl/<finding>`, and PRs are looked up by branch).
+Prove the crash-safety yourself: start `npm run start:stub`, `kill -9` it mid-step, start it again, then `grep shift.resumed runs/*.jsonl`.
 
 ## Configuration
 
-All variables are read in `src/config.js`.
+Read from the environment in `src/config.js` (see `.env.example`; nothing loads `.env` automatically).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `SWIRL_MODE` | `stub` | `stub` fakes every tool side effect (Phase 1); `live` is reserved for real Tirion, test runner, SonarQube, and GitHub actions. |
-| `SWIRL_TARGET_DIR` | `../targets/uptime-kuma` | Target codebase the shift works on (resolved relative to the project root). |
-| `SWIRL_STATE_DIR` | `.state` | Directory for the ledger, checkpoints, journal, and effects log (relative to the project root). |
-| `SWIRL_RUNS_DIR` | `runs` | Directory for per-shift JSONL run logs (relative to the project root). |
-| `SONAR_URL` | `https://sonarcloud.io` | SonarQube Cloud base URL. |
-| `SONAR_ORGANIZATION` | `anurag-s1ngh` | SonarQube Cloud organization key. |
-| `SONAR_PROJECT` | `Anurag-S1ngh_uptime-kuma` | SonarQube project key. |
-| `SONAR_TOKEN` | `""` | SonarQube token. If unset or empty, `~/.sonar-token` is read when present. |
-| `SWIRL_RULES` | `javascript:S2486,typescript:S2486,javascript:S108,typescript:S108,javascript:S4822,typescript:S4822,javascript:S6544,typescript:S6544` | Comma-separated SonarQube rule keys Scout queries. |
-| `SWIRL_FINDINGS_FILE` | unset (`null`) | Optional JSON file of already-ranked findings; used instead of asking SonarQube (resolved relative to the current directory). |
-| `SWIRL_MAX_FINDINGS` | `0` | Cap on findings per shift; `0` means no cap. Non-negative integer. |
-| `SWIRL_STUB_STEP_MS` | `1500` | Simulated duration of each stubbed tool step in milliseconds, so a stub run can be killed mid-step. Non-negative integer. |
+| `SWIRL_MODE` | `stub` | `stub` fakes every side effect; `live` uses Tirion, the target's tests, SonarQube Cloud and GitHub. |
+| `SWIRL_TARGET_DIR` | `../targets/uptime-kuma` | Target checkout. Fixes happen in worktrees under `.state/worktrees/`. |
+| `SWIRL_GITHUB_REPO` | `Anurag-S1ngh/uptime-kuma` | Where draft PRs go (the fork). |
+| `SWIRL_STATE_DIR` / `SWIRL_RUNS_DIR` | `.state` / `runs` | Ledger, checkpoints, journal, worktrees / committed run logs and reports. |
+| `SONAR_URL`, `SONAR_ORGANIZATION`, `SONAR_PROJECT`, `SONAR_TOKEN` | SonarQube Cloud, `anurag-s1ngh`, `Anurag-S1ngh_uptime-kuma`, `~/.sonar-token` | SonarQube connection. |
+| `SWIRL_RULES` | S2486, S108, S4822, S6544 (JS + TS) | Rules Scout asks for. |
+| `SWIRL_SCAN_SOURCES` / `SWIRL_SCAN_TESTS` | `server` / `test` | What SonarQube analyses. |
+| `SWIRL_MAX_ATTEMPTS` | `3` | First try + Gatekeeper-driven retries. |
+| `SWIRL_MAX_USD_PER_FINDING` / `SWIRL_MAX_USD_PER_SHIFT` | `2` / `40` | Spend caps (estimated model cost). |
+| `SWIRL_MAX_HOURS` | `10` | Hard stop for new work. |
+| `SWIRL_DUTY_HOURS` / `SWIRL_PATROL_MINUTES` | `0` / `30` | Stay on patrol until this long after the start. |
+| `SWIRL_MAX_SOURCE_LINES` | `40` | Diff guard cap on changed source lines. |
+| `SWIRL_TIRION_TIMEOUT_S` | `900` | Wall-clock limit for one Tirion run. |
+| `SWIRL_WEBHOOK_URL` | unset | Discord/Slack-compatible webhook for the morning report. |
+| `SWIRL_FINDINGS_FILE`, `SWIRL_MAX_FINDINGS` | unset, `0` | Use a local findings file / cap the queue. |
+| `SWIRL_STUB_STEP_MS`, `SWIRL_STUB_REJECT` | `1500`, unset | Stub mode only: step duration, forced rejections (`key:n`). |
 
-## State on disk
+## What's on disk
 
 | Path | What it holds |
 | --- | --- |
-| `.state/ledger.json` | Shift id, timestamps, restart count, the ranked queue, and per-finding status (`ranked` → `fixing` → `fixed` → `tested` → `scanned` → `pr_opened`, or `failed`). Written atomically. |
-| `.state/shifts/<shiftId>/checkpoints/<finding>.json` | Latest Omega workflow checkpoint for one finding: completed nodes, next node, state. Written atomically before the next step runs. |
-| `.state/shifts/<shiftId>/journal/<finding>.json` | Omega's durable tool journal for one finding, so completed tool calls are replayed rather than repeated after a crash. |
-| `.state/effects.jsonl` | Append-only log of stubbed side effects (one line per start/end, with pid, agent, tool, key). Proves no completed effect repeats. |
-| `runs/<shiftId>.jsonl` | Append-only shift event log: `shift.started`, `scout.ranked`, `finding.started`/`finding.resumed`, `step.done`, `finding.done`/`finding.failed`, `shift.resumed`, `shift.finished`. |
-
-`.state/` is gitignored; `runs/` logs are committed.
-
-## Guardrails
-
-Planned for live mode (the stubs already return values shaped for these checks):
-
-- Draft PRs only; Swirl never merges.
-- The diff is limited to the finding's file plus its test file.
-- No skipped or deleted tests; Gatekeeper runs the relevant tests three times and rejects flaky or failing results.
-- The SonarQube quality gate must pass, the finding must be gone, and there must be no new issues before a PR is opened.
-- `open_pr` is idempotent per branch (`swirl/<key>`), so a retry reuses an existing open PR.
-- Max 2 retries per finding.
-- Cost caps.
-- "Needs human" is a valid outcome.
+| `.state/ledger.json` | Shift id, deadlines, budgets, restart count, queue, and per-finding status, attempts, costs, rejections, test and SonarQube results, PR. |
+| `.state/shifts/<shiftId>/checkpoints/<key>.a<n>.json` | Omega checkpoint for attempt *n* of a finding. |
+| `.state/shifts/<shiftId>/journal/<key>.a<n>.json` | Omega's durable tool journal for that attempt. |
+| `.state/worktrees/<key>/` | The finding's git worktree (branch `swirl/<key>`). |
+| `.state/sonar/baseline.json` | Issue counts of the baseline analysis, per base commit. |
+| `runs/<shiftId>.jsonl` | Timestamped event log of the shift (committed). |
+| `runs/<shiftId>.report.md` / `.html` | The morning report (committed). |
 
 ## Built with
 
-- [Tirion](https://github.com/SonarSource/tirion) — Sonar's coding agent, used by Fixer to write the fix and its test (live integration coming next).
-- [Omega](https://github.com/future-agi/omega) (`@future-agi/omega-core`) — Future AGI's agent framework; runs each finding's workflow with checkpoints and the durable tool journal.
-- [SonarQube Cloud](https://sonarcloud.io) — finds the swallowed-error issues and re-checks the fix.
+- **[Tirion](https://github.com/SonarSource/tirion)** — Sonar's coding agent. The Fixer runs `tirion --prompt … --format jsonl --access workspace`, resumes the same session with Gatekeeper feedback, and the Scribe uses it with Claude Haiku.
+- **[Omega](https://github.com/future-agi/omega)** (`@future-agi/omega-core`) — workflows, checkpoints, durable tool journal.
+- **[SonarQube Cloud](https://sonarcloud.io)** — finds the issues, judges every fix (baseline diff + quality gate), and keeps this repo's own gate green. Tirion's built-in SonarQube checks (Vortex) and AI Code Assurance aren't available on our plan, so the Gatekeeper calls the SonarQube Web API directly.
