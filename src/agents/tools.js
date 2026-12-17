@@ -1,14 +1,18 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { tool } from "@future-agi/omega-core";
 import { appendJsonLine } from "../store.js";
+import { fixWithTirion } from "../live/fixer.js";
+import { runTestsThrice } from "../live/gatekeeper.js";
+import { changedFiles, commitAll, diffStat, freshWorktree, worktreeFor } from "../live/git.js";
 
 /**
  * The crew's hands, as Omega tools. Each tool belongs to one agent:
  *   Fixer      → fix_finding   (Tirion writes the fix and a test proving the error now surfaces)
  *   Gatekeeper → run_tests, sonar_check, open_pr
  *
- * Phase 1: every tool is a stub that records an "effect" and waits a moment, so the pipeline,
- * checkpointing and kill/restart can be proven before any real side effect exists.
+ * SWIRL_MODE=stub: every tool records an "effect" and waits a moment (pipeline and kill/restart proofs).
+ * SWIRL_MODE=live: fix_finding and run_tests are real (Tirion in a git worktree, the target's tests);
+ * sonar_check and open_pr are still stubs until Phase 3.
  */
 export function createTools(config, findingsByKey) {
   const effect = (agent, toolName, key, extra = {}) =>
@@ -36,8 +40,31 @@ export function createTools(config, findingsByKey) {
     inputSchema: { key: "string" },
     execute: async ({ key }) => {
       const f = finding(key);
-      await stubWork("fixer", "fix_finding", key);
-      return { key, branch: `swirl/${key}`, strategy: "log-and-rethrow", filesChanged: [f.file], testFile: `test/backend-test/swirl-${key}.test.js` };
+      if (config.mode !== "live") {
+        await stubWork("fixer", "fix_finding", key);
+        return { key, branch: `swirl/${key}`, strategy: "log-and-rethrow", filesChanged: [f.file], testFile: `test/backend-test/swirl/${key}.test.js` };
+      }
+      effect("fixer", "fix_finding", key, { phase: "start" });
+      const wt = await freshWorktree(config, key);
+      const run = await fixWithTirion(f, { cwd: wt.dir, timeoutSeconds: config.tirionTimeoutSeconds });
+      const files = await changedFiles(wt.dir, wt.base);
+      const strategy = run.result?.strategy ?? "unknown";
+      const commit = files.length && strategy !== "needs-human" ? await commitAll(wt.dir, `swirl: ${strategy} for ${f.rule} at ${f.file}:${f.line}`) : null;
+      const out = {
+        key,
+        branch: wt.branch,
+        base: wt.base,
+        strategy,
+        summary: run.result?.summary ?? null,
+        testFile: run.result?.testFile ?? null,
+        fixerSaysTestsPassed: run.result?.testsPassed ?? null,
+        filesChanged: files,
+        diffStat: commit ? await diffStat(wt.dir, wt.base) : "",
+        commit,
+        tirion: { sessionId: run.sessionId, outcome: run.outcome, exitCode: run.exitCode, costUsd: run.costUsd }
+      };
+      effect("fixer", "fix_finding", key, { phase: "end", strategy, commit, costUsd: run.costUsd, sessionId: run.sessionId });
+      return out;
     }
   });
 
@@ -47,8 +74,15 @@ export function createTools(config, findingsByKey) {
     annotations: { idempotent: true },
     inputSchema: { key: "string" },
     execute: async ({ key }) => {
-      await stubWork("gatekeeper", "run_tests", key);
-      return { key, passed: true, runs: 3 };
+      if (config.mode !== "live") {
+        await stubWork("gatekeeper", "run_tests", key);
+        return { key, passed: true, runs: 3 };
+      }
+      effect("gatekeeper", "run_tests", key, { phase: "start" });
+      const testFile = `test/backend-test/swirl/${key}.test.js`;
+      const result = await runTestsThrice(worktreeFor(config, key), testFile);
+      effect("gatekeeper", "run_tests", key, { phase: "end", passed: result.passed });
+      return { key, testFile, ...result };
     }
   });
 
