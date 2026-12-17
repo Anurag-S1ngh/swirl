@@ -268,8 +268,7 @@ function renderMarkdown({ project, facts, unit, summary, scariest }) {
   for (const [title, key] of LIST_SECTIONS) {
     lines.push(...markdownListSection(title, facts[key]));
   }
-  lines.push(...markdownResumeSection(facts.resumes));
-  lines.push("---", "", FOOTER);
+  lines.push(...markdownResumeSection(facts.resumes), "---", "", FOOTER);
   return `${lines.join("\n")}\n`;
 }
 
@@ -405,8 +404,7 @@ function statCards(facts, unit) {
   ];
   if (c.reverted > 0) cards.push(card("Reverted", String(c.reverted)));
   if (c.unfinished > 0) cards.push(card("Unfinished", String(c.unfinished)));
-  cards.push(card("Cost", `$${facts.costUsd.toFixed(2)}`, "estimated"));
-  cards.push(card("Restarts", String(facts.restarts)));
+  cards.push(card("Cost", `$${facts.costUsd.toFixed(2)}`, "estimated"), card("Restarts", String(facts.restarts)));
   return cards.join("\n");
 }
 

@@ -58,11 +58,13 @@ ${RESULT_LINE}`;
 /** Fixer: one Tirion run in the finding's worktree (a resumed session on retries). */
 export async function fixWithTirion(finding, { cwd, feedback, resume, previousSessionCostUsd, onEvent, onBackoff, timeoutSeconds }) {
   const retry = Boolean(feedback && resume);
-  // A retry without a session to resume gets the full brief plus the feedback.
-  const prompt = retry ? retryPrompt(finding, feedback) : feedback ? `${fixerPrompt(finding)}\n\nA previous attempt was rejected. Feedback:\n${feedback}` : fixerPrompt(finding);
+  const prompt = retry ? retryPrompt(finding, feedback) : withFeedback(fixerPrompt(finding), feedback);
   const run = await runTirionWithBackoff(
     { cwd, prompt, onEvent, timeoutSeconds, resume: retry ? resume : undefined },
     { onBackoff, previousSessionCostUsd: retry ? previousSessionCostUsd ?? 0 : 0 }
   );
   return { ...run, result: parseResult(run.text) };
 }
+
+/** A retry without a session to resume gets the full brief plus the feedback. */
+const withFeedback = (prompt, feedback) => (feedback ? `${prompt}\n\nA previous attempt was rejected. Feedback:\n${feedback}` : prompt);

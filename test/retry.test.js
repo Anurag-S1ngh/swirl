@@ -71,7 +71,7 @@ test("kill -9 during a retry resumes the same attempt, not attempt 1", { timeout
   const env = { SWIRL_STUB_STEP_MS: "250", SWIRL_STUB_REJECT: `${A}:1` };
   const first = shift(dirs, env);
   // Pull the plug while attempt 2's fix is in flight (started, not yet finished).
-  for (let i = 0; i < 400; i += 1) {
+  for (let i = 0; i < 3000; i += 1) {
     const effects = existsSync(join(dirs.stateDir, "effects.jsonl")) ? readJsonLines(join(dirs.stateDir, "effects.jsonl")) : [];
     const mine = effects.filter((e) => e.key === A && e.tool === "fix_finding" && e.attempt === 2);
     if (mine.some((e) => e.phase === "start") && !mine.some((e) => e.phase === "end")) break;

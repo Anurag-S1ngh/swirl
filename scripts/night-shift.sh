@@ -26,12 +26,12 @@ finished() {
 while true; do
   node src/shift.js
   code=$?
-  if [ "$code" -eq 0 ] && finished; then
+  if [[ "$code" -eq 0 ]] && finished; then
     echo "night-shift: shift finished"
     exit 0
   fi
   restarts=$((restarts + 1))
-  if [ "$restarts" -gt "$MAX_RESTARTS" ]; then
+  if [[ "$restarts" -gt "$MAX_RESTARTS" ]]; then
     echo "night-shift: giving up after $MAX_RESTARTS restarts (last exit $code)" >&2
     exit 1
   fi
