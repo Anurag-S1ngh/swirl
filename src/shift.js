@@ -8,6 +8,7 @@ import { writeMorningReport } from "./agents/scribe.js";
 import { loadConfig } from "./config.js";
 import { FINAL_STATUSES, Ledger } from "./ledger.js";
 import { createRunLog } from "./runlog.js";
+import { openPrBranches } from "./live/github.js";
 import { readJson } from "./store.js";
 import { STEPS, checkpointPath, failureReason, nextStepOf, runFinding } from "./workflow.js";
 
@@ -76,9 +77,18 @@ class Shift {
     this.log("shift.resumed", { agent: "shift", restarts: ledger.data.restarts, done, total: ledger.queue.length, message });
   }
 
+  /** Findings whose branch already has an open draft PR (from an earlier shift) wait for review, not for more work. */
+  async withoutOpenPrs(found) {
+    if (this.config.mode !== "live") return { queue: found, existing: [] };
+    const open = await openPrBranches(this.config);
+    const prefix = this.config.scan.branchPrefix;
+    const existing = found.filter((f) => open.has(`${prefix}/${f.key}`)).map((f) => ({ key: f.key, file: f.file, url: open.get(`${prefix}/${f.key}`) }));
+    return { queue: found.filter((f) => !open.has(`${prefix}/${f.key}`)), existing };
+  }
+
   async start() {
     const { config } = this;
-    const queue = await this.source();
+    const { queue, existing } = await this.withoutOpenPrs(await this.source());
     const now = Date.now();
     this.ledger.start(queue, {
       mode: config.mode,
@@ -90,6 +100,7 @@ class Shift {
       budgets: { maxUsdPerFinding: config.maxUsdPerFinding, maxUsdPerShift: config.maxUsdPerShift, maxHours: config.maxHours, maxAttempts: config.maxAttempts }
     });
     this.openRunLog();
+    if (existing.length) this.log("queue.skipped_open_prs", { agent: "shift", count: existing.length, prs: existing, message: `${existing.length} already have an open draft PR awaiting review` });
     this.log("shift.started", { agent: "shift", mode: config.mode, total: queue.length, dutyUntil: this.ledger.data.dutyUntil, message: `${queue.length} findings queued` });
     this.log("scout.ranked", { agent: "scout", top: queue.slice(0, 5).map((f) => ({ key: f.key, file: f.file, score: f.score, reasons: f.reasons })) });
   }

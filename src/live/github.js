@@ -65,3 +65,9 @@ export async function openDraftPr(config, { dir, branch, base, title, body }) {
   if (!created) throw new Error(`PR for ${branch} was created but cannot be found`);
   return { ...created, reused: false };
 }
+
+/** Branches that already have an open PR on the fork (one call, for the whole queue). */
+export async function openPrBranches(config) {
+  const out = await withRetries(() => gh("pr", "list", "--repo", prRepo(config), "--state", "open", "--json", "headRefName,url", "--limit", "500"));
+  return new Map(JSON.parse(out || "[]").map((pr) => [pr.headRefName, pr.url]));
+}

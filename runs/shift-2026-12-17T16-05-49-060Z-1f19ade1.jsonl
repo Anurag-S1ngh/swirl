@@ -214,3 +214,4 @@
 {"ts":"2026-12-17T18:32:56.120Z","pid":70218,"event":"finding.done","key":"AaKEZ_SO8317JwBQXsKm","agent":"gatekeeper","position":"28/31","attempt":1,"result":{"key":"AaKEZ_SO8317JwBQXsKm","url":"https://github.com/Anurag-S1ngh/uptime-kuma/pull/23","number":23,"draft":true,"reused":false}}
 {"ts":"2026-12-17T18:32:56.120Z","pid":70218,"event":"finding.started","agent":"shift","position":"29/31","key":"AaKEZ_SO8317JwBQXsKn","file":"server/util.ts","line":806,"rule":"typescript:S2486","attempt":1,"step":"fix"}
 {"ts":"2026-12-17T18:33:26.338Z","pid":70218,"event":"step.done","agent":"fixer","position":"29/31","key":"AaKEZ_SO8317JwBQXsKn","attempt":1,"step":"fix","superstep":1}
+{"ts":"2026-12-17T18:38:32.101Z","pid":27381,"event":"shift.stopped","agent":"operator","message":"Stopped early by the operator after ~2.5h (test run); unfinished work goes to the next shift"}
