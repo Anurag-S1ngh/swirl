@@ -1,0 +1,71 @@
+[
+  {
+    "key": "AaKEZ_Qd8317JwBQXsGC",
+    "rule": "javascript:S2486",
+    "file": "server/model/monitor.js",
+    "line": 1359,
+    "message": "Handle this exception, don't catch it at all, or explain in a comment why it is ignored.",
+    "score": 85,
+    "reasons": [
+      "data",
+      "monitoring"
+    ]
+  },
+  {
+    "key": "AaKEZ_Qd8317JwBQXsGE",
+    "rule": "javascript:S2486",
+    "file": "server/model/monitor.js",
+    "line": 1460,
+    "message": "Handle this exception, don't catch it at all, or explain in a comment why it is ignored.",
+    "score": 85,
+    "reasons": [
+      "data",
+      "monitoring"
+    ]
+  },
+  {
+    "key": "AaKEZ_QI8317JwBQXsFW",
+    "rule": "javascript:S2486",
+    "file": "server/model/status_page.js",
+    "line": 589,
+    "message": "Handle this exception, don't catch it at all, or explain in a comment why it is ignored.",
+    "score": 85,
+    "reasons": [
+      "data",
+      "monitoring"
+    ]
+  },
+  {
+    "key": "AaKEZ_TX8317JwBQXsNo",
+    "rule": "typescript:S2486",
+    "file": "server/better-auth.ts",
+    "line": 330,
+    "message": "Handle this exception, don't catch it at all, or explain in a comment why it is ignored.",
+    "score": 70,
+    "reasons": [
+      "auth"
+    ]
+  },
+  {
+    "key": "AaKEZ_S98317JwBQXsMp",
+    "rule": "javascript:S2486",
+    "file": "server/database.js",
+    "line": 208,
+    "message": "Handle this exception, don't catch it at all, or explain in a comment why it is ignored.",
+    "score": 60,
+    "reasons": [
+      "data"
+    ]
+  },
+  {
+    "key": "AaKEZ_QL8317JwBQXsFX",
+    "rule": "javascript:S2486",
+    "file": "server/model/domain_expiry.js",
+    "line": 98,
+    "message": "Handle this exception, don't catch it at all, or explain in a comment why it is ignored.",
+    "score": 60,
+    "reasons": [
+      "data"
+    ]
+  }
+]

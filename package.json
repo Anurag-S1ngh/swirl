@@ -2,9 +2,10 @@
   "name": "swirl",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test test/",
+    "start": "node src/shift.js",
+    "start:stub": "SWIRL_MODE=stub node src/shift.js"
   },
   "keywords": [],
   "author": "",
@@ -15,5 +16,8 @@
     "@future-agi/omega-core": "^1.5.0",
     "@future-agi/omega-memory": "^1.5.0",
     "@future-agi/omega-sdk": "^1.5.0"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }
