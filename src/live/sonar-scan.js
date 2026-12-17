@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createSonarClient } from "../sonar.js";
 import { readJson, writeJsonAtomic } from "../store.js";
@@ -15,6 +15,8 @@ import { baseRef, detachedWorktree, git } from "./git.js";
  */
 
 const SCANNER = process.env.SONAR_SCANNER_PACKAGE ?? "@sonar/scan@5";
+/** npx from the same Node installation that runs the crew, by absolute path (not looked up on PATH). */
+const NPX = join(dirname(process.execPath), "npx");
 
 export function runScanner(config, { dir, branch, workDir, lcov, timeoutMs = 20 * 60_000 }) {
   const s = config.sonar;
@@ -37,7 +39,7 @@ export function runScanner(config, { dir, branch, workDir, lcov, timeoutMs = 20 
   return new Promise((resolve) => {
     const started = Date.now();
     // The token goes through the environment, never the command line.
-    const child = spawn("npx", args, { cwd: dir, env: { ...process.env, SONAR_TOKEN: s.token }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(NPX, args, { cwd: dir, env: { ...process.env, SONAR_TOKEN: s.token }, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     const keep = (chunk) => {
       output += chunk;
@@ -66,9 +68,13 @@ export async function waitForTask(client, ceTaskId, { timeoutMs = 20 * 60_000, p
   throw new Error(`SonarQube task ${ceTaskId} did not finish in ${Math.round(timeoutMs / 60_000)} min`);
 }
 
-/** Scan, then wait for processing. Throws if either fails (the caller's step can simply be retried). */
+/** Scan, then wait for processing. One retry for a failed upload; throws if it still fails. */
 export async function analyse(config, client, options) {
-  const scan = await runScanner(config, options);
+  let scan = await runScanner(config, options);
+  if (scan.code !== 0 || !scan.ceTaskId) {
+    await sleep(30_000);
+    scan = await runScanner(config, options);
+  }
   if (scan.code !== 0 || !scan.ceTaskId) throw new Error(`scanner failed for ${options.branch} (exit ${scan.code}): ${scan.tail.slice(-600)}`);
   const task = await waitForTask(client, scan.ceTaskId);
   if (task.status !== "SUCCESS") throw new Error(`SonarQube processing ${task.status} for ${options.branch}: ${task.errorMessage ?? ""}`);

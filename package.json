@@ -1,11 +1,13 @@
 {
   "name": "swirl",
   "version": "1.0.0",
-  "description": "",
+  "description": "Overnight agents that fix swallowed errors flagged by SonarQube, with Tirion and Omega.",
   "scripts": {
     "test": "node --test test/",
     "start": "node src/shift.js",
-    "start:stub": "SWIRL_MODE=stub node src/shift.js"
+    "start:stub": "SWIRL_MODE=stub node src/shift.js",
+    "start:live": "SWIRL_MODE=live node src/shift.js",
+    "night-shift": "SWIRL_MODE=live scripts/night-shift.sh"
   },
   "keywords": [],
   "author": "",

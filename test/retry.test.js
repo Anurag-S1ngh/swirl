@@ -70,11 +70,12 @@ test("kill -9 during a retry resumes the same attempt, not attempt 1", { timeout
   const dirs = setup(t);
   const env = { SWIRL_STUB_STEP_MS: "250", SWIRL_STUB_REJECT: `${A}:1` };
   const first = shift(dirs, env);
-  // Wait until attempt 2 of A has started its fix, then pull the plug.
-  for (let i = 0; i < 200; i += 1) {
+  // Pull the plug while attempt 2's fix is in flight (started, not yet finished).
+  for (let i = 0; i < 400; i += 1) {
     const effects = existsSync(join(dirs.stateDir, "effects.jsonl")) ? readJsonLines(join(dirs.stateDir, "effects.jsonl")) : [];
-    if (effects.some((e) => e.key === A && e.tool === "fix_finding" && e.attempt === 2 && e.phase === "end")) break;
-    await sleep(25);
+    const mine = effects.filter((e) => e.key === A && e.tool === "fix_finding" && e.attempt === 2);
+    if (mine.some((e) => e.phase === "start") && !mine.some((e) => e.phase === "end")) break;
+    await sleep(10);
   }
   first.child.kill("SIGKILL");
   await first.done;
@@ -88,7 +89,7 @@ test("kill -9 during a retry resumes the same attempt, not attempt 1", { timeout
   const resumed = events(dirs).find((e) => e.event === "shift.resumed");
   assert.match(resumed.message, /attempt 2/);
   const fixEnds = readJsonLines(join(dirs.stateDir, "effects.jsonl")).filter((e) => e.key === A && e.tool === "fix_finding" && e.phase === "end");
-  assert.deepEqual(fixEnds.map((e) => e.attempt ?? 1), [1, 2], "attempt 2's completed fix is not repeated after the restart");
+  assert.deepEqual(fixEnds.map((e) => e.attempt ?? 1), [1, 2], "attempt 1 is not redone; the in-flight attempt 2 finishes exactly once");
 });
 
 test("shift budget: when the time limit is hit, remaining findings are skipped honestly", { timeout: 60_000 }, async (t) => {

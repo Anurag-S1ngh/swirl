@@ -1,18 +1,34 @@
 import { join } from "node:path";
 import { appendJsonLine } from "./store.js";
 
+/** Token shapes that must never reach a log: SonarQube, GitHub, Anthropic/OpenAI-style keys. */
+const TOKEN_SHAPES = /\b(?:sq[upa]|gh[pousr]|github_pat|sk-ant|sk)_[\w-]{8,}/g;
+const isPrintable = (ch) => ch === "\n" || ch === "\t" || (ch >= " " && ch !== "\u007f");
+
+/**
+ * Strip secrets and control characters from text that goes to the console or the committed run
+ * log. `secrets` are exact values to mask (the configured SonarQube token).
+ */
+export function redact(text, secrets = []) {
+  let clean = [...String(text).replaceAll(TOKEN_SHAPES, "[redacted]")].filter(isPrintable).join("");
+  for (const secret of secrets) {
+    if (secret && secret.length >= 8) clean = clean.split(secret).join("[redacted]");
+  }
+  return clean;
+}
+
 /**
  * Timestamped JSONL log of every step, one file per shift in runs/. This is the hackathon's
  * "run log showing the agents worked on their own for at least 6 hours".
  */
-export function createRunLog(runsDir, shiftId, { echo = true } = {}) {
+export function createRunLog(runsDir, shiftId, { echo = true, secrets = [] } = {}) {
   const file = join(runsDir, `${shiftId}.jsonl`);
   return {
     file,
     log(event, data = {}) {
-      const entry = { ts: new Date().toISOString(), pid: process.pid, event, ...data };
+      const entry = JSON.parse(redact(JSON.stringify({ ts: new Date().toISOString(), pid: process.pid, event, ...data }), secrets));
       appendJsonLine(file, entry);
-      if (echo) console.log(`${entry.ts.slice(11, 19)} ${event}${summary(data)}`);
+      if (echo) console.log(redact(`${entry.ts.slice(11, 19)} ${event}${summary(entry)}`, secrets));
       return entry;
     }
   };

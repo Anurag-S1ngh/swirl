@@ -23,11 +23,31 @@ export function runTestFile(cwd, file, { timeoutMs = 180_000, lcov } = {}) {
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      const count = (label) => Number(new RegExp(`ℹ ${label} (\\d+)`).exec(output)?.[1] ?? 0);
-      const failing = [...new Set([...output.matchAll(/^\s*✖ (.+?)(?: \([\d.]+m?s\))?$/gm)].map((m) => m[1].trim()))];
-      resolve({ file, code, signal, passed: code === 0, tests: count("tests"), pass: count("pass"), fail: count("fail"), failing, durationMs: Date.now() - started, tail: output.slice(-1500) });
+      const count = (label) => summaryCount(output, label);
+      resolve({ file, code, signal, passed: code === 0, tests: count("tests"), pass: count("pass"), fail: count("fail"), failing: failingTests(output), durationMs: Date.now() - started, tail: output.slice(-1500) });
     });
   });
+}
+
+/** "ℹ tests 12" → 12, from node:test's summary. */
+export function summaryCount(output, label) {
+  const marker = `ℹ ${label} `;
+  const line = output.split("\n").findLast((l) => l.startsWith(marker));
+  return line ? Number.parseInt(line.slice(marker.length), 10) || 0 : 0;
+}
+
+/** Names of failing tests from node:test's spec output ("✖ name (12.3ms)"), without the duration. */
+export function failingTests(output) {
+  const names = output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("✖ ") && !line.startsWith("✖ failing tests"))
+    .map((line) => {
+      const name = line.slice(2);
+      const open = name.lastIndexOf(" (");
+      return open > 0 && name.endsWith("ms)") ? name.slice(0, open) : name;
+    });
+  return [...new Set(names)];
 }
 
 /** The new test must pass three times in a row (a flaky test is a failed test). The first run records coverage. */
@@ -51,6 +71,10 @@ function walk(dir, out = []) {
   return out;
 }
 
+const TEST_EXT = /\.[cm]?[jt]s$/;
+const isTestFile = (file) => TEST_EXT.test(file) && (basename(file).startsWith("test-") || /\.(test|spec)\.[cm]?[jt]s$/.test(file));
+const needsContainers = (source) => source.includes("testcontainers") || source.split(/\W+/).some((word) => word.length > 9 && word.endsWith("Container"));
+
 /**
  * Existing tests that load the changed module: files under test/backend-test that require/import it by
  * name. Container-based tests (they need Docker) and Swirl's own tests are left out. Capped.
@@ -59,16 +83,16 @@ export function relatedTests(cwd, sourceFile, { max = 4 } = {}) {
   const root = join(cwd, "test", "backend-test");
   if (!existsSync(root)) return [];
   const name = basename(sourceFile, extname(sourceFile));
-  const pattern = new RegExp(`["'\`][^"'\`]*/${name.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\.[cm]?[jt]s)?["'\`]`);
+  const references = [".js", ".ts", ".mjs", ".cjs", ""].flatMap((ext) => ['"', "'", "`"].map((quote) => `/${name}${ext}${quote}`));
   return walk(root)
     .map((full) => relative(cwd, full))
-    .filter((file) => /(^|\/)test-[^/]*\.[cm]?[jt]s$|\.(test|spec)\.[cm]?[jt]s$/.test(file) && !file.includes("testcontainers") && !file.includes("/swirl/"))
+    .filter((file) => isTestFile(file) && !file.includes("testcontainers") && !file.includes("/swirl/"))
     .filter((file) => {
       const source = readFileSync(join(cwd, file), "utf8");
       // Tests that need Docker or a live database server cannot run unattended on this machine.
-      return pattern.test(source) && !/testcontainers|GenericContainer|[A-Za-z]+Container\b/.test(source);
+      return references.some((ref) => source.includes(ref)) && !needsContainers(source);
     })
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .slice(0, max);
 }
 
@@ -76,6 +100,12 @@ export function relatedTests(cwd, sourceFile, { max = 4 } = {}) {
  * Regression check: each related test file runs on the fix. A failing test only counts as a
  * regression if it does not also fail on the untouched base (uptime-kuma has a known pre-existing failure).
  */
+function newFailuresOf(onFix, onBase) {
+  if (onFix.failing.length) return onFix.failing.filter((name) => !onBase.failing.includes(name));
+  // The file failed without naming a test (crash, syntax error): only a regression if the base is fine.
+  return onBase.passed ? ["(file failed)"] : [];
+}
+
 export async function runRelated(cwd, baselineDir, files) {
   const results = [];
   for (const file of files) {
@@ -85,7 +115,7 @@ export async function runRelated(cwd, baselineDir, files) {
       continue;
     }
     const onBase = existsSync(join(baselineDir, file)) ? await runTestFile(baselineDir, file) : { passed: true, failing: [] };
-    const newFailures = onFix.failing.length ? onFix.failing.filter((name) => !onBase.failing.includes(name)) : onBase.passed ? ["(file failed)"] : [];
+    const newFailures = newFailuresOf(onFix, onBase);
     results.push({ file, passed: newFailures.length === 0, preExisting: onFix.failing.filter((name) => onBase.failing.includes(name)), newFailures, tests: onFix.tests, tail: newFailures.length ? onFix.tail : undefined });
   }
   return { passed: results.every((r) => r.passed), results };

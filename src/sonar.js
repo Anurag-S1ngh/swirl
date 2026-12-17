@@ -1,9 +1,11 @@
+const basicAuth = (token) => "Basic " + Buffer.from(token + ":").toString("base64");
+
 /** Minimal SonarQube Cloud Web API client: only the calls Swirl needs. */
 export function createSonarClient({ url, organization, project, token }) {
   async function get(path, params) {
     const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null));
     const response = await fetch(`${url}${path}?${query}`, {
-      headers: token ? { Authorization: `Basic ${Buffer.from(`${token}:`).toString("base64")}` } : {}
+      headers: token ? { Authorization: basicAuth(token) } : {}
     });
     if (!response.ok) throw new Error(`SonarQube ${path} returned ${response.status}: ${(await response.text()).slice(0, 200)}`);
     return response.json();

@@ -49,24 +49,10 @@ export function runTirion({ cwd, prompt, timeoutSeconds = 900, maxModelRequests 
       buffer += chunk;
       let newline;
       while ((newline = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, newline);
+        const event = parseLine(buffer.slice(0, newline));
         buffer = buffer.slice(newline + 1);
-        if (!line.trim()) continue;
-        let event;
-        try {
-          event = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (event.type === "stream_header") result.sessionId = event.data?.session_id ?? result.sessionId;
-        else if (event.type === "text_delta" && typeof event.data === "string") result.text += event.data;
-        else if (event.type === "session_usage") {
-          // Session totals: on a resumed session they include earlier runs, so callers take the delta.
-          const micros = event.data?.cost?.estimated_usd_micros;
-          if (typeof micros === "number") result.sessionCostUsd = micros / 1e6;
-        } else if (event.type === "run_outcome") result.outcome = event.data?.outcome?.status ?? null;
-        else if (event.type === "tool_call_started" || event.type === "tool_started") result.toolCalls += 1;
-        else if (/error|fail/i.test(event.type)) result.errors.push(JSON.stringify(event.data ?? event).slice(0, 500));
+        if (!event) continue;
+        applyEvent(result, event);
         onEvent?.(event);
       }
     });
@@ -85,6 +71,45 @@ export function runTirion({ cwd, prompt, timeoutSeconds = 900, maxModelRequests 
       resolve(result);
     });
   });
+}
+
+function parseLine(line) {
+  if (!line.trim()) return null;
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+}
+
+/** How each JSONL event updates the run's result. */
+const HANDLERS = {
+  stream_header: (result, data) => {
+    result.sessionId = data?.session_id ?? result.sessionId;
+  },
+  text_delta: (result, data) => {
+    if (typeof data === "string") result.text += data;
+  },
+  // Session totals: on a resumed session they include earlier runs, so callers take the delta.
+  session_usage: (result, data) => {
+    const micros = data?.cost?.estimated_usd_micros;
+    if (typeof micros === "number") result.sessionCostUsd = micros / 1e6;
+  },
+  run_outcome: (result, data) => {
+    result.outcome = data?.outcome?.status ?? null;
+  },
+  tool_call_started: (result) => {
+    result.toolCalls += 1;
+  },
+  tool_started: (result) => {
+    result.toolCalls += 1;
+  }
+};
+
+export function applyEvent(result, event) {
+  const handler = HANDLERS[event.type];
+  if (handler) handler(result, event.data);
+  else if (/error|fail/i.test(event.type)) result.errors.push(JSON.stringify(event.data ?? event).slice(0, 500));
 }
 
 /** True when a run produced nothing because the model provider pushed back (rate or usage limit). */

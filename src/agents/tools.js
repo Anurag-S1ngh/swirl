@@ -97,7 +97,7 @@ export function createTools(config, findingsByKey, ctx) {
       if (run.result.strategy === "needs-human") {
         throw reject(key, attempt, "fix", "needs_human", run.result.summary ?? "the Fixer could not decide the right behaviour");
       }
-      const commit = await commitAll(wt.dir, `swirl: ${run.result.strategy} for ${f.rule} at ${f.file}:${f.line}${attempt > 1 ? ` (attempt ${attempt})` : ""}`);
+      const commit = await commitAll(wt.dir, `swirl: ${run.result.strategy} for ${f.rule} at ${f.file}:${f.line}${attemptSuffix(attempt)}`);
       if (commit) ctx.patch(key, { lastCommit: commit });
       return {
         key,
@@ -153,7 +153,8 @@ export function createTools(config, findingsByKey, ctx) {
       if (!own.passed) throw reject(key, attempt, "tests", "gate", `new test failed or is flaky (${own.runs.length} run(s))`, `Your test ${testFile} did not pass three runs in a row. Last output:\n${own.failureTail}`);
       if (!related.passed) {
         const broken = related.results.filter((r) => !r.passed);
-        throw reject(key, attempt, "tests", "gate", `regression in ${broken.map((r) => r.file).join(", ")}`, `Existing tests now fail (they pass on the base):\n${broken.map((r) => `${r.file}: ${r.newFailures.join(", ")}\n${r.tail ?? ""}`).join("\n")}`);
+        const details = broken.map((r) => [`${r.file}: ${r.newFailures.join(", ")}`, r.tail ?? ""].join("\n")).join("\n");
+        throw reject(key, attempt, "tests", "gate", `regression in ${broken.map((r) => r.file).join(", ")}`, `Existing tests now fail (they pass on the base):\n${details}`);
       }
       return { key, attempt, passed, testFile, ...tests };
     }
@@ -182,7 +183,7 @@ export function createTools(config, findingsByKey, ctx) {
         const problems = [];
         if (!verdict.findingGone) problems.push(`SonarQube still reports the finding (${f.rule}: "${f.message}") in ${f.file}`);
         for (const issue of verdict.newIssues) problems.push(`new issue ${issue.rule} in ${issue.file} line(s) ${issue.lines.join(", ")}: ${issue.message}`);
-        if (verdict.gate !== "OK") problems.push(`quality gate ${verdict.gate}: ${verdict.failedConditions.map((c) => `${c.metric}=${c.actual} (threshold ${c.threshold})`).join(", ")}`);
+        if (verdict.gate !== "OK") problems.push(`quality gate ${verdict.gate}: ${verdict.failedConditions.map(describeCondition).join(", ")}`);
         throw reject(key, attempt, "sonar", "gate", problems.join("; "), `SonarQube rejected the change:\n- ${problems.join("\n- ")}`);
       }
       return { key, attempt, ...verdict };
@@ -223,6 +224,25 @@ export function createTools(config, findingsByKey, ctx) {
   return [fixFinding, runTests, sonarCheck, openPr];
 }
 
+const attemptSuffix = (attempt) => (attempt > 1 ? ` (attempt ${attempt})` : "");
+const describeCondition = (c) => `${c.metric}=${c.actual} (threshold ${c.threshold})`;
+
+function relatedSummary(related) {
+  if (!related.length) return "none found";
+  return related
+    .map((r) => {
+      const preExisting = r.preExisting?.length ? ` (pre-existing failures: ${r.preExisting.join(", ")})` : "";
+      return `\`${r.file}\` ${r.passed ? "pass" : "FAIL"}${preExisting}`;
+    })
+    .join(", ");
+}
+
+function rejectionSummary(rejections = []) {
+  if (!rejections.length) return "";
+  const list = rejections.map((r) => `${r.stage}: ${r.reason}`).join("; ").slice(0, 600);
+  return ` (earlier rejections: ${list})`;
+}
+
 export function prBody(config, f, entry, attempt, stat) {
   const sonar = entry.sonar ?? {};
   const own = entry.tests?.own ?? [];
@@ -237,10 +257,10 @@ ${entry.summary ?? ""}
 
 ### Proof
 - New test \`${testFileFor(f.key)}\`: passed ${own.filter((r) => r.passed).length}/3 runs (${own[0]?.tests ?? "?"} test(s)).
-- Existing tests for this module: ${related.length ? related.map((r) => `\`${r.file}\` ${r.passed ? "pass" : "FAIL"}${r.preExisting?.length ? ` (pre-existing failures: ${r.preExisting.join(", ")})` : ""}`).join(", ") : "none found"}.
+- Existing tests for this module: ${relatedSummary(related)}.
 - SonarQube: finding ${sonar.findingGone ? "gone" : "still present"} (${sonar.targetBefore ?? "?"} → ${sonar.targetAfter ?? "?"} on the baseline comparison), ${sonar.newIssues?.length ?? "?"} new issue(s), quality gate **${sonar.gate ?? "?"}** ([analysis](${sonar.dashboard ?? config.sonar.url})).
 - Diff guard: only \`${f.file}\` and its new test changed; no suppressions, skipped tests or deleted assertions.
-- Attempts: ${attempt}${entry.rejections?.length ? ` (earlier rejections: ${entry.rejections.map((r) => `${r.stage}: ${r.reason}`).join("; ").slice(0, 600)})` : ""}.
+- Attempts: ${attempt}${rejectionSummary(entry.rejections)}.
 
 \`\`\`
 ${stat}

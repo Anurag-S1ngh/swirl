@@ -114,8 +114,13 @@ export function nextStepOf(config, key, attempt = 1) {
 export function failureReason(config, key, attempt, output) {
   if (output?.statusReason && output.statusReason !== "failed") return output.statusReason;
   const steps = readCheckpoint(config, key, attempt)?.checkpoint.state?.steps ?? [];
-  const failed = steps.filter((step) => step.status === "failed").at(-1);
-  const error = failed?.error;
-  const message = typeof error === "string" ? error : error?.message ?? (error ? JSON.stringify(error) : null);
+  const failed = steps.findLast((step) => step.status === "failed");
+  const message = errorText(failed?.error);
   return message ? `${failed.nodeId}: ${message}` : output?.statusReason ?? output?.status ?? "failed";
+}
+
+function errorText(error) {
+  if (!error) return null;
+  if (typeof error === "string") return error;
+  return error.message ?? JSON.stringify(error);
 }

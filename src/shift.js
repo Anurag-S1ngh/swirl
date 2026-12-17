@@ -12,6 +12,8 @@ import { readJson } from "./store.js";
 import { STEPS, checkpointPath, failureReason, nextStepOf, runFinding } from "./workflow.js";
 
 const HOUR = 3_600_000;
+const RETRY = "retry";
+const DONE = "done";
 
 /**
  * One night shift. Scout ranks the findings; each finding goes through Omega workflows (Fixer →
@@ -21,35 +23,64 @@ const HOUR = 3_600_000;
  * patrol (re-checking SonarQube for new findings) until its duty time is over, then the Scribe
  * writes the morning report.
  */
-export async function runShift(baseConfig = loadConfig(), { findings: injected, sleepFn = sleep } = {}) {
-  let config = baseConfig;
-  mkdirSync(config.stateDir, { recursive: true });
-  const ledger = new Ledger(config.ledgerFile);
-  let runLog;
+class Shift {
+  constructor(config, { findings, sleepFn }) {
+    this.config = config;
+    this.injected = findings;
+    this.sleep = sleepFn;
+    mkdirSync(config.stateDir, { recursive: true });
+    this.ledger = new Ledger(config.ledgerFile);
+  }
 
-  const source = async () => injected ?? (config.findingsFile ? readJson(config.findingsFile) : await scout(config));
+  source() {
+    if (this.injected) return this.injected;
+    return this.config.findingsFile ? readJson(this.config.findingsFile) : scout(this.config);
+  }
 
-  if (ledger.exists && !ledger.data.finishedAt) {
+  openRunLog() {
+    this.runLog = createRunLog(this.config.runsDir, this.ledger.shiftId, { secrets: [this.config.sonar.token] });
+    this.log = this.runLog.log;
+  }
+
+  /** Resume an unfinished shift from its ledger, or start a new one. */
+  async open() {
+    if (this.ledger.exists && !this.ledger.data.finishedAt) this.resume();
+    else await this.start();
+    // Checkpoints and the tool journal belong to this shift: a new shift must never inherit
+    // "already done" from an old one.
+    const shiftDir = join(this.config.stateDir, "shifts", this.ledger.shiftId);
+    this.config = { ...this.config, checkpointDir: join(shiftDir, "checkpoints"), journalDir: join(shiftDir, "journal") };
+    this.findingsByKey = new Map(this.ledger.queue.map((f) => [f.key, f]));
+    const { ledger, log } = this;
+    this.ctx = {
+      entry: (key) => ledger.entry(key),
+      patch: (key, patch) => ledger.update(key, patch),
+      addCost: (key, usd) => ledger.addCost(key, usd),
+      reject: (key, rejection) => ledger.reject(key, rejection),
+      log
+    };
+  }
+
+  resume() {
+    const { ledger } = this;
     ledger.noteRestart();
-    runLog = createRunLog(config.runsDir, ledger.shiftId);
+    this.openRunLog();
     const next = ledger.pending()[0];
     const done = ledger.queue.length - ledger.pending().length;
-    const shiftDir = join(config.stateDir, "shifts", ledger.shiftId);
-    const peek = { ...config, checkpointDir: join(shiftDir, "checkpoints") };
-    const attempt = next ? ledger.entry(next.key).attempts ?? 1 : 1;
-    runLog.log("shift.resumed", {
-      agent: "shift",
-      restarts: ledger.data.restarts,
-      done,
-      total: ledger.queue.length,
-      message: next
-        ? `Resumed at finding ${done + 1}/${ledger.queue.length} (${next.key}), attempt ${attempt}, step=${nextStepOf(peek, next.key, attempt)}`
-        : "Resumed with nothing left to do"
-    });
-  } else {
-    const queue = await source();
+    let message = "Resumed with nothing left to do";
+    if (next) {
+      const attempt = ledger.entry(next.key).attempts ?? 1;
+      const peek = { ...this.config, checkpointDir: join(this.config.stateDir, "shifts", ledger.shiftId, "checkpoints") };
+      message = `Resumed at finding ${done + 1}/${ledger.queue.length} (${next.key}), attempt ${attempt}, step=${nextStepOf(peek, next.key, attempt)}`;
+    }
+    this.log("shift.resumed", { agent: "shift", restarts: ledger.data.restarts, done, total: ledger.queue.length, message });
+  }
+
+  async start() {
+    const { config } = this;
+    const queue = await this.source();
     const now = Date.now();
-    ledger.start(queue, {
+    this.ledger.start(queue, {
       mode: config.mode,
       target: config.targetDir,
       sonarProject: config.sonar.project,
@@ -58,157 +89,176 @@ export async function runShift(baseConfig = loadConfig(), { findings: injected, 
       dutyUntil: new Date(now + config.dutyHours * HOUR).toISOString(),
       budgets: { maxUsdPerFinding: config.maxUsdPerFinding, maxUsdPerShift: config.maxUsdPerShift, maxHours: config.maxHours, maxAttempts: config.maxAttempts }
     });
-    runLog = createRunLog(config.runsDir, ledger.shiftId);
-    runLog.log("shift.started", { agent: "shift", mode: config.mode, total: queue.length, dutyUntil: ledger.data.dutyUntil, message: `${queue.length} findings queued` });
-    runLog.log("scout.ranked", { agent: "scout", top: queue.slice(0, 5).map((f) => ({ key: f.key, file: f.file, score: f.score, reasons: f.reasons })) });
+    this.openRunLog();
+    this.log("shift.started", { agent: "shift", mode: config.mode, total: queue.length, dutyUntil: this.ledger.data.dutyUntil, message: `${queue.length} findings queued` });
+    this.log("scout.ranked", { agent: "scout", top: queue.slice(0, 5).map((f) => ({ key: f.key, file: f.file, score: f.score, reasons: f.reasons })) });
   }
-  const { log } = runLog;
 
-  // Checkpoints and the tool journal belong to this shift: a new shift must never inherit
-  // "already done" from an old one.
-  const shiftDir = join(config.stateDir, "shifts", ledger.shiftId);
-  config = { ...config, checkpointDir: join(shiftDir, "checkpoints"), journalDir: join(shiftDir, "journal") };
-
-  const findingsByKey = new Map(ledger.queue.map((f) => [f.key, f]));
-  const ctx = {
-    entry: (key) => ledger.entry(key),
-    patch: (key, patch) => ledger.update(key, patch),
-    addCost: (key, usd) => ledger.addCost(key, usd),
-    reject: (key, rejection) => ledger.reject(key, rejection),
-    log
-  };
-
-  const stopReason = () => {
+  /** Why no new work may start (a budget or the time limit), or null. */
+  stopReason() {
+    const { ledger, config } = this;
     if ((ledger.data.costUsd ?? 0) >= config.maxUsdPerShift) return `shift budget of $${config.maxUsdPerShift} reached`;
     if (Date.now() >= Date.parse(ledger.data.deadline)) return `time limit of ${config.maxHours}h reached`;
     return null;
-  };
+  }
 
-  const finish = (key, status, extra, event, data = {}) => {
-    ledger.update(key, { status, finishedAt: new Date().toISOString(), ...extra });
-    log(event, { key, ...data, ...extra });
-  };
+  finish(key, status, extra, event, data = {}) {
+    this.ledger.update(key, { status, finishedAt: new Date().toISOString(), ...extra });
+    this.log(event, { key, ...data, ...extra });
+    return DONE;
+  }
 
-  async function workFinding(finding) {
+  position(finding) {
+    return `${this.ledger.queue.indexOf(finding) + 1}/${this.ledger.queue.length}`;
+  }
+
+  startEvent(attempt, step) {
+    if (step !== "fix") return "finding.resumed";
+    return attempt > 1 ? "finding.retry" : "finding.started";
+  }
+
+  async runAttempt(finding, attempt) {
+    const { ledger, log } = this;
     const key = finding.key;
-    const position = `${ledger.queue.indexOf(finding) + 1}/${ledger.queue.length}`;
-    for (;;) {
-      const attempt = ledger.entry(key).attempts ?? 1;
-      const resumingAt = nextStepOf(config, key, attempt);
-      log(resumingAt !== "fix" ? "finding.resumed" : attempt > 1 ? "finding.retry" : "finding.started", {
-        agent: "shift",
-        position,
-        key,
-        file: finding.file,
-        line: finding.line,
-        rule: finding.rule,
-        attempt,
-        step: resumingAt
-      });
-      const status = ledger.status(key);
-      ledger.update(key, { attempts: attempt, status: status === "ranked" ? "fixing" : status, startedAt: ledger.entry(key).startedAt ?? new Date().toISOString() });
+    const position = this.position(finding);
+    const step = nextStepOf(this.config, key, attempt);
+    log(this.startEvent(attempt, step), { agent: "shift", position, key, file: finding.file, line: finding.line, rule: finding.rule, attempt, step });
+    const status = ledger.status(key);
+    ledger.update(key, { attempts: attempt, status: status === "ranked" ? "fixing" : status, startedAt: ledger.entry(key).startedAt ?? new Date().toISOString() });
 
-      const onStepDone = (stepId, checkpoint) => {
-        ledger.update(key, { status: STEPS[stepId].status, lastStep: stepId });
-        log("step.done", { agent: STEPS[stepId].agent, position, key, attempt, step: stepId, superstep: checkpoint.superstep });
-      };
-
-      let output;
-      try {
-        ({ output } = await runFinding(config, findingsByKey, finding, { attempt, onStepDone, ctx }));
-      } catch (error) {
-        output = { status: "failed", statusReason: String(error?.message ?? error) };
-      }
-
-      if (output.status === "succeeded") {
-        return finish(key, "pr_opened", { result: output.output }, "finding.done", { agent: "gatekeeper", position, attempt });
-      }
-
-      const entry = ledger.entry(key);
-      const rejection = entry.lastRejection?.attempt === attempt ? entry.lastRejection : null;
-      if (!rejection) {
-        // Infrastructure trouble (scanner, network, git): one clean re-run of this attempt, then give up.
-        const reason = String(failureReason(config, key, attempt, output)).slice(0, 1000);
-        if ((entry.infraRetries ?? 0) < 1) {
-          ledger.update(key, { infraRetries: (entry.infraRetries ?? 0) + 1, lastError: reason });
-          log("finding.error", { agent: "shift", position, key, attempt, reason, message: "retrying this attempt once" });
-          rmSync(checkpointPath(config, key, attempt), { force: true });
-          rmSync(join(config.journalDir, `${key.replaceAll(/[^\w-]/g, "_")}.a${attempt}.json`), { force: true });
-          await sleepFn(config.mode === "live" ? 120_000 : 10);
-          continue;
-        }
-        return finish(key, "failed", { reason: `error: ${reason}` }, "finding.failed", { agent: "shift", position, attempt });
-      }
-
-      log("gate.rejected", { agent: "gatekeeper", position, key, attempt, stage: rejection.stage, kind: rejection.kind, reason: rejection.reason.slice(0, 500) });
-      if (rejection.kind === "needs_human") {
-        return finish(key, "skipped", { reason: `needs a human: ${rejection.reason}` }, "finding.skipped", { agent: "fixer", position, attempt });
-      }
-      if (rejection.kind !== "gate") {
-        return finish(key, "failed", { reason: rejection.reason }, "finding.failed", { agent: "shift", position, attempt });
-      }
-      const why =
-        attempt >= config.maxAttempts
-          ? `rejected ${attempt} times; last: ${rejection.reason}`
-          : (entry.costUsd ?? 0) >= config.maxUsdPerFinding
-            ? `finding budget of $${config.maxUsdPerFinding} spent; last rejection: ${rejection.reason}`
-            : stopReason();
-      if (why) return finish(key, "failed", { reason: why.slice(0, 1000) }, "finding.failed", { agent: "gatekeeper", position, attempt });
-      ledger.update(key, { attempts: attempt + 1, status: "fixing" });
-    }
-  }
-
-  async function workQueue() {
-    for (const finding of ledger.pending()) {
-      const stop = stopReason();
-      if (stop) {
-        ledger.data.stoppedReason = stop;
-        finish(finding.key, "skipped", { reason: stop }, "finding.skipped", { agent: "shift" });
-        continue;
-      }
-      await workFinding(finding);
-    }
-  }
-
-  await workQueue();
-
-  // On duty until dutyUntil: patrol SonarQube for findings that were not there when the shift began.
-  while (Date.now() < Date.parse(ledger.data.dutyUntil) && !stopReason()) {
-    const wait = Math.min(config.patrolMinutes * 60_000, Date.parse(ledger.data.dutyUntil) - Date.now());
-    log("patrol.waiting", { agent: "scout", minutes: Math.round(wait / 60_000), message: `on patrol, next check in ${Math.round(wait / 60_000)} min` });
-    await sleepFn(Math.max(0, wait));
+    const onStepDone = (stepId, checkpoint) => {
+      ledger.update(key, { status: STEPS[stepId].status, lastStep: stepId });
+      log("step.done", { agent: STEPS[stepId].agent, position, key, attempt, step: stepId, superstep: checkpoint.superstep });
+    };
     try {
-      const fresh = ledger.append(await source());
-      for (const f of fresh) findingsByKey.set(f.key, f);
-      log("patrol.checked", { agent: "scout", newFindings: fresh.length, message: `${fresh.length} new finding(s)` });
-      if (fresh.length) await workQueue();
+      const { output } = await runFinding(this.config, this.findingsByKey, finding, { attempt, onStepDone, ctx: this.ctx });
+      return output;
     } catch (error) {
-      log("patrol.error", { agent: "scout", reason: String(error?.message ?? error).slice(0, 500) });
+      return { status: "failed", statusReason: String(error?.message ?? error) };
     }
   }
 
-  const counts = {};
-  for (const f of ledger.queue) {
-    const s = ledger.status(f.key);
-    counts[s] = (counts[s] ?? 0) + 1;
+  /** Infrastructure trouble (scanner, network, git): one clean re-run of this attempt, then give up. */
+  async onError(finding, attempt, output) {
+    const key = finding.key;
+    const entry = this.ledger.entry(key);
+    const reason = String(failureReason(this.config, key, attempt, output)).slice(0, 1000);
+    const position = this.position(finding);
+    if ((entry.infraRetries ?? 0) >= 1) return this.finish(key, "failed", { reason: `error: ${reason}` }, "finding.failed", { agent: "shift", position, attempt });
+    this.ledger.update(key, { infraRetries: (entry.infraRetries ?? 0) + 1, lastError: reason });
+    this.log("finding.error", { agent: "shift", position, key, attempt, reason, message: "retrying this attempt once" });
+    rmSync(checkpointPath(this.config, key, attempt), { force: true });
+    rmSync(join(this.config.journalDir, `${key.replaceAll(/[^\w-]/g, "_")}.a${attempt}.json`), { force: true });
+    await this.sleep(this.config.mode === "live" ? 120_000 : 10);
+    return RETRY;
   }
-  log("shift.finished", { agent: "shift", counts, costUsd: ledger.data.costUsd, restarts: ledger.data.restarts, message: JSON.stringify(counts) });
 
-  try {
-    const report = await writeMorningReport(config, ledger.data, runLog.file);
-    log("report.written", { agent: "scribe", markdown: report.markdownFile, html: report.htmlFile, delivered: report.delivered, message: report.markdownFile });
-  } catch (error) {
-    log("report.failed", { agent: "scribe", reason: String(error?.message ?? error).slice(0, 500) });
+  /** Why a rejected finding must stop here (attempts, budget, time), or null to retry. */
+  giveUpReason(entry, attempt, rejection) {
+    if (attempt >= this.config.maxAttempts) return `rejected ${attempt} times; last: ${rejection.reason}`;
+    if ((entry.costUsd ?? 0) >= this.config.maxUsdPerFinding) return `finding budget of $${this.config.maxUsdPerFinding} spent; last rejection: ${rejection.reason}`;
+    return this.stopReason();
   }
-  // Marked finished only after the report: a crash while writing it resumes straight into the report.
-  ledger.finish();
 
-  return { ledger: ledger.data, counts, allFinal: ledger.queue.every((f) => FINAL_STATUSES.has(ledger.status(f.key))) };
+  onRejection(finding, attempt, rejection) {
+    const key = finding.key;
+    const position = this.position(finding);
+    this.log("gate.rejected", { agent: "gatekeeper", position, key, attempt, stage: rejection.stage, kind: rejection.kind, reason: rejection.reason.slice(0, 500) });
+    if (rejection.kind === "needs_human") return this.finish(key, "skipped", { reason: `needs a human: ${rejection.reason}` }, "finding.skipped", { agent: "fixer", position, attempt });
+    if (rejection.kind !== "gate") return this.finish(key, "failed", { reason: rejection.reason }, "finding.failed", { agent: "shift", position, attempt });
+    const why = this.giveUpReason(this.ledger.entry(key), attempt, rejection);
+    if (why) return this.finish(key, "failed", { reason: why.slice(0, 1000) }, "finding.failed", { agent: "gatekeeper", position, attempt });
+    this.ledger.update(key, { attempts: attempt + 1, status: "fixing" });
+    return RETRY;
+  }
+
+  async workFinding(finding) {
+    const key = finding.key;
+    for (;;) {
+      const attempt = this.ledger.entry(key).attempts ?? 1;
+      const output = await this.runAttempt(finding, attempt);
+      if (output.status === "succeeded") {
+        return this.finish(key, "pr_opened", { result: output.output }, "finding.done", { agent: "gatekeeper", position: this.position(finding), attempt });
+      }
+      const entry = this.ledger.entry(key);
+      const rejection = entry.lastRejection?.attempt === attempt ? entry.lastRejection : null;
+      const next = rejection ? this.onRejection(finding, attempt, rejection) : await this.onError(finding, attempt, output);
+      if (next === DONE) return DONE;
+    }
+  }
+
+  async workQueue() {
+    for (const finding of this.ledger.pending()) {
+      const stop = this.stopReason();
+      if (stop) {
+        this.ledger.data.stoppedReason = stop;
+        this.finish(finding.key, "skipped", { reason: stop }, "finding.skipped", { agent: "shift" });
+      } else {
+        await this.workFinding(finding);
+      }
+    }
+  }
+
+  /** On duty until dutyUntil: patrol SonarQube for findings that were not there when the shift began. */
+  async patrol() {
+    const until = () => Date.parse(this.ledger.data.dutyUntil);
+    while (Date.now() < until() && !this.stopReason()) {
+      const wait = Math.max(0, Math.min(this.config.patrolMinutes * 60_000, until() - Date.now()));
+      this.log("patrol.waiting", { agent: "scout", minutes: Math.round(wait / 60_000), message: `on patrol, next check in ${Math.round(wait / 60_000)} min` });
+      await this.sleep(wait);
+      await this.patrolOnce();
+    }
+  }
+
+  async patrolOnce() {
+    try {
+      const fresh = this.ledger.append(await this.source());
+      for (const f of fresh) this.findingsByKey.set(f.key, f);
+      this.log("patrol.checked", { agent: "scout", newFindings: fresh.length, message: `${fresh.length} new finding(s)` });
+      if (fresh.length) await this.workQueue();
+    } catch (error) {
+      this.log("patrol.error", { agent: "scout", reason: String(error?.message ?? error).slice(0, 500) });
+    }
+  }
+
+  counts() {
+    const counts = {};
+    for (const f of this.ledger.queue) {
+      const s = this.ledger.status(f.key);
+      counts[s] = (counts[s] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  async close() {
+    const { ledger, log } = this;
+    const counts = this.counts();
+    log("shift.finished", { agent: "shift", counts, costUsd: ledger.data.costUsd, restarts: ledger.data.restarts, message: JSON.stringify(counts) });
+    try {
+      const report = await writeMorningReport(this.config, ledger.data, this.runLog.file);
+      log("report.written", { agent: "scribe", markdown: report.markdownFile, html: report.htmlFile, delivered: report.delivered, message: report.markdownFile });
+    } catch (error) {
+      log("report.failed", { agent: "scribe", reason: String(error?.message ?? error).slice(0, 500) });
+    }
+    // Marked finished only after the report: a crash while writing it resumes straight into the report.
+    ledger.finish();
+    return { ledger: ledger.data, counts, allFinal: ledger.queue.every((f) => FINAL_STATUSES.has(ledger.status(f.key))) };
+  }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  runShift().catch((error) => {
+export async function runShift(config = loadConfig(), { findings, sleepFn = sleep } = {}) {
+  const shift = new Shift(config, { findings, sleepFn });
+  await shift.open();
+  await shift.workQueue();
+  await shift.patrol();
+  return shift.close();
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    await runShift();
+  } catch (error) {
     console.error(error);
     process.exitCode = 1;
-  });
+  }
 }
