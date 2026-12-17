@@ -28,75 +28,129 @@ export function formatDuration(minutes) {
 const isHttps = (url) => typeof url === "string" && /^https:\/\//i.test(url.trim());
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const location = (item) => (item.file ? (item.line != null ? `${item.file}:${item.line}` : item.file) : "");
+
+function location(item) {
+  if (!item.file) return "";
+  if (item.line == null) return item.file;
+  return `${item.file}:${item.line}`;
+}
+
+/* ---------- facts ---------- */
+
+const findingBase = (item) => ({ key: item.key, file: item.file ?? "", line: item.line ?? null });
+
+function prEntry(item, fd) {
+  let url = "";
+  if (typeof fd.pr?.url === "string") url = fd.pr.url;
+  const attempts = Number.isFinite(fd.attempts) ? fd.attempts : 0;
+  return {
+    ...findingBase(item),
+    rule: item.rule ?? "",
+    url,
+    attempts,
+    strategy: fd.strategy ?? "",
+    summary: fd.summary ?? ""
+  };
+}
+
+function collectFindings(queue, findings) {
+  const counts = { pr_opened: 0, skipped: 0, failed: 0, reverted: 0, unfinished: 0 };
+  const lists = { pr_opened: [], skipped: [], failed: [], reverted: [], unfinished: [] };
+  for (const item of queue) {
+    const fd = findings[item.key] ?? {};
+    let status = "unfinished";
+    if (Object.hasOwn(counts, fd.status)) status = fd.status;
+    counts[status] += 1;
+    if (status === "pr_opened") {
+      lists.pr_opened.push(prEntry(item, fd));
+    } else {
+      lists[status].push({ ...findingBase(item), reason: fd.reason ?? "" });
+    }
+  }
+  return { counts, lists };
+}
+
+function summedCost(findings) {
+  return Object.values(findings).reduce((sum, fd) => {
+    const cost = Number(fd?.costUsd);
+    if (Number.isFinite(cost)) return sum + cost;
+    return sum;
+  }, 0);
+}
+
+function resolveCost(ledger, findings) {
+  if (ledger.costUsd != null) {
+    const cost = Number(ledger.costUsd);
+    if (Number.isFinite(cost)) return cost;
+  }
+  return summedCost(findings);
+}
+
+function compareResumeTime(a, b) {
+  const bothKnown = Number.isFinite(a.ms) && Number.isFinite(b.ms);
+  if (bothKnown) return a.ms - b.ms;
+  return 0;
+}
+
+function eventResumes(log) {
+  const resumes = [];
+  for (const entry of log) {
+    if (entry?.event !== "shift.resumed") continue;
+    resumes.push({ ts: entry.ts, message: entry.message ?? "", ms: Date.parse(entry.ts) });
+  }
+  resumes.sort(compareResumeTime);
+  return resumes.map(({ ts, message }) => ({ ts, message }));
+}
+
+function waitMinutes(entry) {
+  const wait = Number(entry.waitMinutes);
+  return Number.isFinite(wait) ? wait : 0;
+}
+
+function backoffMinutesOf(log) {
+  let total = 0;
+  for (const entry of log) {
+    if (entry?.event === "tirion.backoff") total += waitMinutes(entry);
+  }
+  return round2(total);
+}
+
+function gateRejectionsIn(log) {
+  return log.filter((entry) => entry?.event === "gate.rejected").length;
+}
+
+function resolveTiming(ledger, lastStamp, nowMs) {
+  const startedAt = ledger.startedAt ?? null;
+  const startMs = Date.parse(startedAt);
+  let finishedAt = null;
+  if (ledger.finishedAt != null) finishedAt = ledger.finishedAt;
+  else if (lastStamp != null) finishedAt = new Date(lastStamp).toISOString();
+  let endMs = lastStamp ?? nowMs;
+  if (ledger.finishedAt) endMs = Date.parse(ledger.finishedAt);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return { startedAt, finishedAt, durationMinutes: 0 };
+  const minutes = Math.max(0, Math.round((endMs - startMs) / 60000));
+  return { startedAt, finishedAt, durationMinutes: minutes };
+}
 
 function buildFacts(ledger, events, nowMs) {
   const queue = Array.isArray(ledger.queue) ? ledger.queue : [];
   const findings = ledger.findings ?? {};
-  const counts = { pr_opened: 0, skipped: 0, failed: 0, reverted: 0, unfinished: 0 };
-  const lists = { pr_opened: [], skipped: [], failed: [], reverted: [], unfinished: [] };
-
-  for (const item of queue) {
-    const fd = findings[item.key] ?? {};
-    const status = Object.hasOwn(counts, fd.status) ? fd.status : "unfinished";
-    counts[status] += 1;
-    const base = { key: item.key, file: item.file ?? "", line: item.line ?? null };
-    if (status === "pr_opened") {
-      lists.pr_opened.push({
-        ...base,
-        rule: item.rule ?? "",
-        url: typeof fd.pr?.url === "string" ? fd.pr.url : "",
-        attempts: Number.isFinite(fd.attempts) ? fd.attempts : 0,
-        strategy: fd.strategy ?? "",
-        summary: fd.summary ?? ""
-      });
-    } else {
-      lists[status].push({ ...base, reason: fd.reason ?? "" });
-    }
-  }
-
-  let cost = ledger.costUsd == null ? NaN : Number(ledger.costUsd);
-  if (!Number.isFinite(cost)) {
-    cost = Object.values(findings).reduce((sum, fd) => {
-      const c = Number(fd?.costUsd);
-      return sum + (Number.isFinite(c) ? c : 0);
-    }, 0);
-  }
-
+  const { counts, lists } = collectFindings(queue, findings);
   const log = Array.isArray(events) ? events : [];
   const stamps = log.map((e) => Date.parse(e?.ts)).filter(Number.isFinite).sort((a, b) => a - b);
-  const lastStamp = stamps.at(-1);
-  const resumes = log
-    .filter((e) => e?.event === "shift.resumed")
-    .map((e) => ({ ts: e.ts, message: e.message ?? "", ms: Date.parse(e.ts) }))
-    .sort((a, b) => (Number.isFinite(a.ms) && Number.isFinite(b.ms) ? a.ms - b.ms : 0))
-    .map(({ ts, message }) => ({ ts, message }));
-  const backoffMinutes = round2(
-    log
-      .filter((e) => e?.event === "tirion.backoff")
-      .reduce((sum, e) => sum + (Number.isFinite(Number(e.waitMinutes)) ? Number(e.waitMinutes) : 0), 0)
-  );
-  const gateRejections = log.filter((e) => e?.event === "gate.rejected").length;
-
-  const startedAt = ledger.startedAt ?? null;
-  const startMs = Date.parse(startedAt);
-  const finishedAt = ledger.finishedAt ?? (lastStamp != null ? new Date(lastStamp).toISOString() : null);
-  const endMs = ledger.finishedAt ? Date.parse(ledger.finishedAt) : lastStamp ?? nowMs;
-  const durationMinutes =
-    Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, Math.round((endMs - startMs) / 60000)) : 0;
-
+  const timing = resolveTiming(ledger, stamps.at(-1), nowMs);
   return {
     shiftId: ledger.shiftId ?? "",
-    startedAt,
-    finishedAt,
-    durationMinutes,
+    startedAt: timing.startedAt,
+    finishedAt: timing.finishedAt,
+    durationMinutes: timing.durationMinutes,
     total: queue.length,
     counts,
-    costUsd: round2(cost),
+    costUsd: round2(resolveCost(ledger, findings)),
     restarts: ledger.restarts ?? 0,
-    resumes,
-    backoffMinutes,
-    gateRejections,
+    resumes: eventResumes(log),
+    backoffMinutes: backoffMinutesOf(log),
+    gateRejections: gateRejectionsIn(log),
     stoppedReason: ledger.stoppedReason ?? null,
     prs: lists.pr_opened,
     skipped: lists.skipped,
@@ -106,14 +160,21 @@ function buildFacts(ledger, events, nowMs) {
   };
 }
 
+/* ---------- prose ---------- */
+
+const stringOrEmpty = (value) => (typeof value === "string" ? value : "");
+
+function trimmedOrNull(value) {
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
 function resolveProse(prose) {
-  if (typeof prose === "string") return { text: prose.trim() || null, scariest: null };
-  if (prose && typeof prose === "object") {
-    const text = typeof prose.text === "string" ? prose.text : typeof prose.summary === "string" ? prose.summary : "";
-    const scary = typeof prose.scariest === "string" ? prose.scariest.trim() : "";
-    return { text: text.trim() || null, scariest: scary || null };
-  }
-  return { text: null, scariest: null };
+  if (typeof prose === "string") return { text: trimmedOrNull(prose), scariest: null };
+  if (!prose || typeof prose !== "object") return { text: null, scariest: null };
+  const rawText = typeof prose.text === "string" ? prose.text : stringOrEmpty(prose.summary);
+  const scary = trimmedOrNull(stringOrEmpty(prose.scariest));
+  return { text: trimmedOrNull(rawText), scariest: scary || null };
 }
 
 const fixedPhrase = (facts, unit) => `${facts.counts.pr_opened} of ${facts.total} ${unit}${facts.total === 1 ? "" : "s"} fixed`;
@@ -128,9 +189,10 @@ function fallbackSummary(facts, unit) {
   return `${parts.join("; ")}.`;
 }
 
-function renderMarkdown({ project, facts, unit, summary, scariest }) {
+/* ---------- markdown ---------- */
+
+function statsLine(facts, unit) {
   const c = facts.counts;
-  const name = project.name ?? "Shift";
   const stats = [
     `**${formatDuration(facts.durationMinutes)}**`,
     fixedPhrase(facts, unit),
@@ -140,96 +202,157 @@ function renderMarkdown({ project, facts, unit, summary, scariest }) {
   if (c.reverted > 0) stats.push(`${c.reverted} reverted`);
   if (c.unfinished > 0) stats.push(`${c.unfinished} unfinished`);
   stats.push(`$${facts.costUsd.toFixed(2)} (estimated)`, plural(facts.restarts, "restart"));
+  return stats.join(" · ");
+}
 
-  const lines = [`# ${name} morning report — ${facts.shiftId}`, "", stats.join(" · "), "", "## Summary", "", summary, ""];
+function markdownPrTitle(pr) {
+  const loc = location(pr) || pr.key;
+  if (isHttps(pr.url)) {
+    const url = pr.url.trim();
+    return `[\`${loc}\`](${url})`;
+  }
+  let title = `\`${loc}\``;
+  if (pr.url) title += ` (${pr.url})`;
+  return title;
+}
+
+function markdownPrMeta(pr) {
+  const parts = [plural(pr.attempts, "attempt")];
+  if (pr.rule) parts.unshift(`\`${pr.rule}\``);
+  if (pr.strategy) parts.push(`strategy: ${pr.strategy}`);
+  return parts.join(" · ");
+}
+
+function markdownPrLine(pr) {
+  let line = `- ${markdownPrTitle(pr)} — ${markdownPrMeta(pr)}`;
+  if (pr.summary) line += ` — ${pr.summary}`;
+  return line;
+}
+
+function markdownPrSection(facts) {
+  if (!facts.prs.length) return [];
+  const lines = ["## Pull requests", ""];
+  for (const pr of facts.prs) lines.push(markdownPrLine(pr));
+  lines.push("");
+  return lines;
+}
+
+function markdownItemLine(item) {
+  const loc = location(item) || item.key;
+  let line = `- \`${item.key}\` — \`${loc}\``;
+  if (item.reason) line += ` — ${item.reason}`;
+  return line;
+}
+
+function markdownListSection(title, items) {
+  if (!items.length) return [];
+  const lines = [`## ${title}`, ""];
+  for (const item of items) lines.push(markdownItemLine(item));
+  lines.push("");
+  return lines;
+}
+
+function markdownResumeSection(resumes) {
+  if (!resumes.length) return [];
+  const lines = ["## Crash & resume log", ""];
+  for (const resume of resumes) lines.push(`- \`${resume.ts}\` — ${resume.message || "resumed"}`);
+  lines.push("");
+  return lines;
+}
+
+function renderMarkdown({ project, facts, unit, summary, scariest }) {
+  const name = project.name ?? "Shift";
+  const lines = [`# ${name} morning report — ${facts.shiftId}`, "", statsLine(facts, unit), "", "## Summary", "", summary, ""];
   if (scariest) lines.push("## Scariest find", "", scariest, "");
-
-  if (facts.prs.length) {
-    lines.push("## Pull requests", "");
-    for (const pr of facts.prs) {
-      const loc = location(pr) || pr.key;
-      const title = isHttps(pr.url) ? `[\`${loc}\`](${pr.url.trim()})` : `\`${loc}\`${pr.url ? ` (${pr.url})` : ""}`;
-      const meta = [pr.rule && `\`${pr.rule}\``, plural(pr.attempts, "attempt"), pr.strategy && `strategy: ${pr.strategy}`]
-        .filter(Boolean)
-        .join(" · ");
-      lines.push(`- ${title} — ${meta}${pr.summary ? ` — ${pr.summary}` : ""}`);
-    }
-    lines.push("");
-  }
-
+  lines.push(...markdownPrSection(facts));
   for (const [title, key] of LIST_SECTIONS) {
-    if (!facts[key].length) continue;
-    lines.push(`## ${title}`, "");
-    for (const it of facts[key]) {
-      lines.push(`- \`${it.key}\` — \`${location(it) || it.key}\`${it.reason ? ` — ${it.reason}` : ""}`);
-    }
-    lines.push("");
+    lines.push(...markdownListSection(title, facts[key]));
   }
-
-  if (facts.resumes.length) {
-    lines.push("## Crash & resume log", "");
-    for (const r of facts.resumes) lines.push(`- \`${r.ts}\` — ${r.message || "resumed"}`);
-    lines.push("");
-  }
-
+  lines.push(...markdownResumeSection(facts.resumes));
   lines.push("---", "", FOOTER);
   return `${lines.join("\n")}\n`;
 }
 
-const card = (label, value, note) =>
-  `<div class="stat"><span class="stat-label">${escapeHtml(label)}</span><strong class="stat-value">${escapeHtml(value)}</strong>${
-    note ? `<span class="stat-note">${escapeHtml(note)}</span>` : ""
-  }</div>`;
+/* ---------- html ---------- */
+
+function cardNote(note) {
+  if (!note) return "";
+  return `<span class="stat-note">${escapeHtml(note)}</span>`;
+}
+
+function card(label, value, note) {
+  const labelHtml = `<span class="stat-label">${escapeHtml(label)}</span>`;
+  const valueHtml = `<strong class="stat-value">${escapeHtml(value)}</strong>`;
+  return `<div class="stat">${labelHtml}${valueHtml}${cardNote(note)}</div>`;
+}
 
 const section = (title, body) => `<section>\n<h2>${escapeHtml(title)}</h2>\n${body}\n</section>`;
+
+function prLinkText(clean) {
+  const match = /\/pull\/(\d+)/.exec(clean);
+  if (!match) return "PR";
+  return `#${match[1]}`;
+}
 
 function prLink(url) {
   const clean = typeof url === "string" ? url.trim() : "";
   if (!clean) return `<span class="muted">—</span>`;
   if (!isHttps(clean)) return `<span class="url">${escapeHtml(clean)}</span>`;
-  const num = clean.match(/\/pull\/(\d+)/);
-  return `<a href="${escapeHtml(clean)}" rel="noopener noreferrer">${escapeHtml(num ? `#${num[1]}` : "PR")}</a>`;
+  const href = escapeHtml(clean);
+  const label = escapeHtml(prLinkText(clean));
+  return `<a href="${href}" rel="noopener noreferrer">${label}</a>`;
+}
+
+function prRow(pr) {
+  const esc = escapeHtml;
+  const loc = location(pr) || pr.key;
+  const cells = [
+    `<td><code>${esc(pr.key)}</code><span class="file">${esc(loc)}</span></td>`,
+    `<td><code>${esc(pr.rule || "—")}</code></td>`,
+    `<td>${esc(pr.attempts)}</td>`,
+    `<td>${esc(pr.strategy || "—")}</td>`,
+    `<td>${esc(pr.summary || "—")}</td>`,
+    `<td>${prLink(pr.url)}</td>`
+  ];
+  return `<tr>\n${cells.join("\n")}\n</tr>`;
 }
 
 function prTable(prs) {
-  const esc = escapeHtml;
-  const rows = prs
-    .map(
-      (pr) => `<tr>
-<td><code>${esc(pr.key)}</code><span class="file">${esc(location(pr) || pr.key)}</span></td>
-<td><code>${esc(pr.rule || "—")}</code></td>
-<td>${esc(pr.attempts)}</td>
-<td>${esc(pr.strategy || "—")}</td>
-<td>${esc(pr.summary || "—")}</td>
-<td>${prLink(pr.url)}</td>
-</tr>`
-    )
-    .join("\n");
-  return `<div class="table-wrap"><table>
-<thead><tr><th>Finding</th><th>Rule</th><th>Attempts</th><th>Strategy</th><th>Summary</th><th>PR</th></tr></thead>
-<tbody>
-${rows}
-</tbody></table></div>`;
+  const rows = prs.map(prRow).join("\n");
+  const head = "<thead><tr><th>Finding</th><th>Rule</th><th>Attempts</th><th>Strategy</th><th>Summary</th><th>PR</th></tr></thead>";
+  return `<div class="table-wrap"><table>\n${head}\n<tbody>\n${rows}\n</tbody></table></div>`;
+}
+
+function itemLocHtml(loc) {
+  if (!loc) return "";
+  return ` <span class="loc">${escapeHtml(loc)}</span>`;
+}
+
+function itemReasonHtml(reason) {
+  if (!reason) return "";
+  return `<span class="reason">${escapeHtml(reason)}</span>`;
+}
+
+function itemRow(item) {
+  const keyHtml = `<code>${escapeHtml(item.key)}</code>`;
+  const locHtml = itemLocHtml(location(item));
+  const reasonHtml = itemReasonHtml(item.reason);
+  return `<li><span>${keyHtml}${locHtml}</span>${reasonHtml}</li>`;
 }
 
 function itemList(items) {
-  const esc = escapeHtml;
-  const rows = items
-    .map((it) => {
-      const loc = location(it);
-      return `<li><span><code>${esc(it.key)}</code>${loc ? ` <span class="loc">${esc(loc)}</span>` : ""}</span>${
-        it.reason ? `<span class="reason">${esc(it.reason)}</span>` : ""
-      }</li>`;
-    })
-    .join("\n");
+  const rows = items.map(itemRow).join("\n");
   return `<ul class="items">\n${rows}\n</ul>`;
 }
 
+function resumeRow(resume) {
+  const ts = escapeHtml(resume.ts ?? "");
+  const message = escapeHtml(resume.message || "resumed");
+  return `<li><time>${ts}</time><span>${message}</span></li>`;
+}
+
 function resumeList(resumes) {
-  const esc = escapeHtml;
-  const rows = resumes
-    .map((r) => `<li><time>${esc(r.ts ?? "")}</time><span>${esc(r.message || "resumed")}</span></li>`)
-    .join("\n");
+  const rows = resumes.map(resumeRow).join("\n");
   return `<ul class="log">\n${rows}\n</ul>`;
 }
 
@@ -272,10 +395,8 @@ footer { margin-top: 22px; color: #6b665c; font-size: 12.5px; display: grid; gap
 @media print { body { background: #fff; } section, .stat { break-inside: avoid; } }
 `.trim();
 
-function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
-  const esc = escapeHtml;
+function statCards(facts, unit) {
   const c = facts.counts;
-  const name = project.name ?? "Shift";
   const cards = [
     card("Duration", formatDuration(facts.durationMinutes)),
     card("Fixed", `${c.pr_opened} of ${facts.total}`, `${unit}s`),
@@ -284,13 +405,23 @@ function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
   ];
   if (c.reverted > 0) cards.push(card("Reverted", String(c.reverted)));
   if (c.unfinished > 0) cards.push(card("Unfinished", String(c.unfinished)));
-  cards.push(card("Cost", `$${facts.costUsd.toFixed(2)}`, "estimated"), card("Restarts", String(facts.restarts)));
+  cards.push(card("Cost", `$${facts.costUsd.toFixed(2)}`, "estimated"));
+  cards.push(card("Restarts", String(facts.restarts)));
+  return cards.join("\n");
+}
 
+function metaHtml(facts) {
   const meta = [];
   if (facts.stoppedReason) meta.push(`Stopped: ${facts.stoppedReason}`);
   if (facts.backoffMinutes > 0) meta.push(`Rate-limit backoff: ${facts.backoffMinutes}m`);
   if (facts.gateRejections > 0) meta.push(`Gate rejections: ${facts.gateRejections}`);
+  if (!meta.length) return "";
+  const spans = meta.map((m) => `<span>${escapeHtml(m)}</span>`).join("");
+  return `<p class="meta">${spans}</p>\n`;
+}
 
+function htmlSections({ facts, summary, scariest }) {
+  const esc = escapeHtml;
   const sections = [section("Summary", `<p class="prose">${esc(summary)}</p>`)];
   if (scariest) sections.push(section("Scariest find", `<p class="scariest">${esc(scariest)}</p>`));
   if (facts.prs.length) sections.push(section("Pull requests", prTable(facts.prs)));
@@ -298,8 +429,26 @@ function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
     if (facts[key].length) sections.push(section(title, itemList(facts[key])));
   }
   if (facts.resumes.length) sections.push(section("Crash & resume log", resumeList(facts.resumes)));
+  return sections.join("\n");
+}
 
+function subLine(project, shiftId) {
+  const idHtml = `<code>${escapeHtml(shiftId)}</code>`;
+  if (!project.tagline) return idHtml;
+  const tag = escapeHtml(project.tagline);
+  return `${idHtml} · ${tag}`;
+}
+
+function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
+  const esc = escapeHtml;
+  const name = project.name ?? "Shift";
   const title = `${name} morning report — ${facts.shiftId}`;
+  const eyebrow = `${esc(name)} · morning report`;
+  const heading = `${esc(name)} morning report`;
+  const sub = subLine(project, facts.shiftId);
+  const cards = statCards(facts, unit);
+  const meta = metaHtml(facts);
+  const sections = htmlSections({ facts, summary, scariest });
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -313,14 +462,14 @@ ${STYLE}
 <body>
 <main>
 <header>
-<p class="eyebrow">${esc(name)} · morning report</p>
-<h1>${esc(name)} morning report</h1>
-<p class="sub"><code>${esc(facts.shiftId)}</code>${project.tagline ? ` · ${esc(project.tagline)}` : ""}</p>
+<p class="eyebrow">${eyebrow}</p>
+<h1>${heading}</h1>
+<p class="sub">${sub}</p>
 </header>
 <div class="stats">
-${cards.join("\n")}
+${cards}
 </div>
-${meta.length ? `<p class="meta">${meta.map((m) => `<span>${esc(m)}</span>`).join("")}</p>\n` : ""}${sections.join("\n")}
+${meta}${sections}
 <footer>
 <p>${FOOTER}</p>
 <p>Generated ${esc(generatedAt)}</p>
@@ -331,9 +480,15 @@ ${meta.length ? `<p class="meta">${meta.map((m) => `<span>${esc(m)}</span>`).joi
 `;
 }
 
+/* ---------- entry point ---------- */
+
+function nowMillis(now) {
+  const parsed = now instanceof Date ? now.getTime() : Date.parse(now);
+  return Number.isFinite(parsed) ? parsed : Date.now();
+}
+
 export function buildReport({ project, ledger, events = [], prose = null, now = new Date() }) {
-  const parsedNow = now instanceof Date ? now.getTime() : Date.parse(now);
-  const nowMs = Number.isFinite(parsedNow) ? parsedNow : Date.now();
+  const nowMs = nowMillis(now);
   const facts = buildFacts(ledger, events, nowMs);
   const unit = project.unit === "target" ? "target" : "finding";
   const resolved = resolveProse(prose);
