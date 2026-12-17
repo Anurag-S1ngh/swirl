@@ -23,6 +23,7 @@ export class Ledger {
       shiftId: `shift-${new Date().toISOString().replaceAll(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`,
       startedAt: new Date().toISOString(),
       restarts: 0,
+      costUsd: 0,
       ...meta,
       queue,
       findings: Object.fromEntries(queue.map((f) => [f.key, { status: "ranked" }]))
@@ -53,6 +54,37 @@ export class Ledger {
     this.save();
   }
 
+  entry(key) {
+    return this.data.findings[key] ?? {};
+  }
+
+  /** Estimated model spend, per finding and for the shift. */
+  addCost(key, usd) {
+    if (!usd) return;
+    const entry = this.entry(key);
+    this.data.findings[key] = { ...entry, costUsd: round((entry.costUsd ?? 0) + usd) };
+    this.data.costUsd = round((this.data.costUsd ?? 0) + usd);
+    this.save();
+  }
+
+  /** A Gatekeeper rejection: kept as history, and the latest one drives the next attempt. */
+  reject(key, rejection) {
+    const entry = this.entry(key);
+    const { feedback, ...summary } = rejection;
+    this.update(key, { rejections: [...(entry.rejections ?? []), { ...summary, at: new Date().toISOString() }], lastRejection: rejection, feedback });
+  }
+
+  /** New findings found while on patrol are appended to the queue. */
+  append(findings) {
+    const fresh = findings.filter((f) => !this.data.findings[f.key]);
+    for (const f of fresh) {
+      this.data.queue.push(f);
+      this.data.findings[f.key] = { status: "ranked" };
+    }
+    if (fresh.length) this.save();
+    return fresh;
+  }
+
   /** Findings still to do, in queue order. */
   pending() {
     return this.queue.filter((f) => !FINAL_STATUSES.has(this.status(f.key)));
@@ -67,3 +99,5 @@ export class Ledger {
     writeJsonAtomic(this.file, this.data);
   }
 }
+
+const round = (n) => Math.round(n * 1e6) / 1e6;

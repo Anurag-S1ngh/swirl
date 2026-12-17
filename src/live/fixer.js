@@ -1,9 +1,15 @@
-import { parseResult, runTirion } from "./tirion.js";
+import { parseResult, runTirionWithBackoff } from "./tirion.js";
+
+export const testFileFor = (key) => `test/backend-test/swirl/${key}.test.js`;
 
 /** How the target runs one test file. The Gatekeeper uses the same command. */
 export const TEST_COMMAND = "TEST_BACKEND=1 node --import=tsx --import=./test/setup.ts --test <file>";
 
-export function fixerPrompt(finding, { feedback } = {}) {
+const RESULT_LINE = `When you are done, end your answer with exactly one line (valid JSON, no code fence):
+SWIRL_RESULT: {"strategy": "<log-and-rethrow|log-and-continue|await|needs-human>", "testFile": "<path or null>", "summary": "<one sentence>", "testsPassed": <true|false>}`;
+
+export function fixerPrompt(finding) {
+  const testFile = testFileFor(finding.key);
   return `You are the Fixer on Swirl, an overnight crew that fixes swallowed errors flagged by SonarQube.
 You are in a git worktree of uptime-kuma (Node.js backend in server/). Fix exactly ONE finding:
 
@@ -24,19 +30,37 @@ Read the code around that line and decide what the swallowed error SHOULD do. Pi
 Rules you must follow:
   - Change only ${finding.file} plus ONE new test file. No other source files, no config, no lockfiles,
     no SonarQube settings. Never skip, delete or weaken existing tests.
-  - Add a focused test at test/backend-test/swirl/${finding.key}.test.js (node:test + node:assert, CommonJS
-    require or ESM import matching nearby tests) that forces the failure path and asserts the error now
-    surfaces (it is thrown, or it is logged — stub/spy the logger if needed). Keep it fast and offline.
-  - Run it with: ${TEST_COMMAND.replace("<file>", `test/backend-test/swirl/${finding.key}.test.js`)}
+  - Never silence the finding with a comment, NOSONAR, eslint-disable or similar: handle the error in code.
+  - Keep the source change small (well under 40 changed lines) and in the file's existing style.
+  - Add a focused test at ${testFile} (node:test + node:assert, CommonJS require like nearby tests) that
+    forces the failure path and asserts the error now surfaces (it is thrown, or it is logged — stub/spy the
+    logger if needed). Keep it fast and offline, and restore anything you stub.
+  - Run it with: ${TEST_COMMAND.replace("<file>", testFile)}
     and make sure it passes. Do not install packages or use the network.
-  - Keep the diff minimal and in the file's existing style.
-${feedback ? `\nThe previous attempt was rejected by the Gatekeeper. Fix this and try again:\n${feedback}\n` : ""}
-When you are done, end your answer with exactly one line (valid JSON, no code fence):
-SWIRL_RESULT: {"strategy": "<one of the four>", "testFile": "<path or null>", "summary": "<one sentence>", "testsPassed": <true|false>}`;
+
+${RESULT_LINE}`;
 }
 
-/** Fixer: one Tirion run in the finding's worktree. */
-export async function fixWithTirion(finding, { cwd, feedback, onEvent, timeoutSeconds }) {
-  const run = await runTirion({ cwd, prompt: fixerPrompt(finding, { feedback }), onEvent, timeoutSeconds });
+/** Sent into the same Tirion session when the Gatekeeper rejects an attempt. */
+export function retryPrompt(finding, feedback) {
+  return `The Gatekeeper rejected your fix for ${finding.rule} at ${finding.file}:${finding.line}.
+Your previous attempt is still in the worktree (committed). Fix the problems below, keeping all the
+original rules (only ${finding.file} and ${testFileFor(finding.key)}, no suppressions, small diff).
+If you now believe this needs a human, revert your source change and say so.
+
+Gatekeeper feedback:
+${feedback}
+
+Re-run the test before you finish.
+${RESULT_LINE}`;
+}
+
+/** Fixer: one Tirion run in the finding's worktree (a resumed session on retries). */
+export async function fixWithTirion(finding, { cwd, feedback, resume, previousSessionCostUsd, onEvent, onBackoff, timeoutSeconds }) {
+  const prompt = feedback ? retryPrompt(finding, feedback) : fixerPrompt(finding);
+  const run = await runTirionWithBackoff(
+    { cwd, prompt, onEvent, timeoutSeconds, resume: feedback ? resume : undefined },
+    { onBackoff, previousSessionCostUsd: feedback && resume ? previousSessionCostUsd ?? 0 : 0 }
+  );
   return { ...run, result: parseResult(run.text) };
 }
