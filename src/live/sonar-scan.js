@@ -29,9 +29,10 @@ export function runScanner(config, { dir, branch, workDir, lcov, timeoutMs = 20 
     `-Dsonar.projectBaseDir=${dir}`,
     `-Dsonar.sources=${config.scan.sources}`,
     `-Dsonar.tests=${config.scan.tests}`,
-    `-Dsonar.branch.name=${branch}`,
     `-Dsonar.working.directory=${workDir}`
   ];
+  // No branch name means the project's main branch.
+  if (branch) args.push(`-Dsonar.branch.name=${branch}`);
   if (lcov && existsSync(lcov)) args.push(`-Dsonar.javascript.lcov.reportPaths=${lcov}`);
   rmSync(workDir, { recursive: true, force: true });
   mkdirSync(workDir, { recursive: true });
@@ -75,7 +76,7 @@ export async function analyse(config, client, options) {
     await sleep(30_000);
     scan = await runScanner(config, options);
   }
-  if (scan.code !== 0 || !scan.ceTaskId) throw new Error(`scanner failed for ${options.branch} (exit ${scan.code}): ${scan.tail.slice(-600)}`);
+  if (scan.code !== 0 || !scan.ceTaskId) throw new Error(`scanner failed for ${options.branch ?? "main"} (exit ${scan.code}): ${scan.tail.slice(-600)}`);
   const task = await waitForTask(client, scan.ceTaskId);
   if (task.status !== "SUCCESS") throw new Error(`SonarQube processing ${task.status} for ${options.branch}: ${task.errorMessage ?? ""}`);
   return { ...scan, analysisId: task.analysisId };
@@ -115,7 +116,10 @@ export function compareWithBaseline(baselineCounts, branchIssues, finding) {
 
 /**
  * The baseline: the base commit, analysed in the same kind of worktree the fixes run in, once per
- * base commit. Cached in .state/sonar/baseline.json.
+ * base commit, as the project's MAIN branch. Two things depend on it: the issue-by-issue diff, and
+ * SonarQube's own new-code comparison for the short-lived gate branches. (An analysis of the main
+ * branch made elsewhere — another checkout, other resolved types — shows up as phantom "new" issues.)
+ * Cached in .state/sonar/baseline.json.
  */
 export async function ensureBaseline(config, client) {
   const file = join(config.stateDir, "sonar", "baseline.json");
@@ -124,10 +128,9 @@ export async function ensureBaseline(config, client) {
   const cached = readJson(file);
   if (cached?.sha === sha) return cached;
   const wt = await detachedWorktree(config, "baseline", sha);
-  const branch = `${config.scan.branchPrefix}/baseline`;
-  const scan = await analyse(config, client, { dir: wt.dir, branch, workDir: join(config.stateDir, "sonar", "work", "baseline") });
-  const issues = await client.branchIssues(branch);
-  const baseline = { sha, base, branch, analysedAt: new Date().toISOString(), analysisId: scan.analysisId, total: issues.length, counts: countIssues(issues) };
+  const scan = await analyse(config, client, { dir: wt.dir, branch: null, workDir: join(config.stateDir, "sonar", "work", "baseline") });
+  const issues = await client.branchIssues(undefined);
+  const baseline = { sha, base, branch: "(main)", analysedAt: new Date().toISOString(), analysisId: scan.analysisId, total: issues.length, counts: countIssues(issues) };
   writeJsonAtomic(file, baseline);
   return baseline;
 }

@@ -1,17 +1,26 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Coverage goes through c8 rather than node's built-in coverage: the target's TypeScript files are
+ * loaded through tsx, and only c8 maps their coverage back to the .ts source lines.
+ */
+const C8 = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "node_modules", "c8", "bin", "c8.js");
 
 /** Run one test file in a checkout, the way the target's own runner does; optionally write lcov. */
 export function runTestFile(cwd, file, { timeoutMs = 180_000, lcov } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
-    const args = ["--import=tsx", "--import=./test/setup.ts", "--test"];
+    const nodeArgs = ["--import=tsx", "--import=./test/setup.ts", "--test", file];
+    const reportDir = lcov ? `${lcov}.d` : null;
+    let args = nodeArgs;
     if (lcov) {
+      rmSync(reportDir, { recursive: true, force: true });
       mkdirSync(dirname(lcov), { recursive: true });
-      args.push("--experimental-test-coverage", "--test-reporter=lcov", `--test-reporter-destination=${lcov}`, "--test-reporter=spec", "--test-reporter-destination=stdout");
+      args = [C8, "--reporter=lcovonly", `--report-dir=${reportDir}`, `--temp-directory=${join(reportDir, "tmp")}`, "--exclude-after-remap", process.execPath, ...nodeArgs];
     }
-    args.push(file);
     const child = spawn(process.execPath, args, { cwd, env: { ...process.env, TEST_BACKEND: "1" }, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     const keep = (chunk) => {
@@ -23,6 +32,7 @@ export function runTestFile(cwd, file, { timeoutMs = 180_000, lcov } = {}) {
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     child.on("close", (code, signal) => {
       clearTimeout(timer);
+      if (lcov && existsSync(join(reportDir, "lcov.info"))) copyFileSync(join(reportDir, "lcov.info"), lcov);
       const count = (label) => summaryCount(output, label);
       resolve({ file, code, signal, passed: code === 0, tests: count("tests"), pass: count("pass"), fail: count("fail"), failing: failingTests(output), durationMs: Date.now() - started, tail: output.slice(-1500) });
     });
