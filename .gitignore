@@ -1,0 +1,17 @@
+# Planning
+PLAN.md
+
+# Dependencies
+node_modules/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Agent state (runs/ logs ARE committed)
+.state/
+
+# OS / editor
+.DS_Store
+*.log
