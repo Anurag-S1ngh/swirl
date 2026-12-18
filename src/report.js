@@ -1652,8 +1652,7 @@ const SCRIPT = `(function () {
   var themeBtn = document.getElementById("theme-toggle");
   var storedTheme = null;
   try { storedTheme = window.localStorage.getItem("report-theme"); } catch (error) {}
-  var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-  var theme = storedTheme === "dark" || storedTheme === "light" ? storedTheme : (prefersDark ? "dark" : "light");
+  var theme = storedTheme === "dark" ? "dark" : "light";
   function applyTheme(prev) {
     if (prev === "dark") document.documentElement.setAttribute("data-theme", "dark");
     else document.documentElement.removeAttribute("data-theme");
