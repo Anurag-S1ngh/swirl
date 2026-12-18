@@ -715,8 +715,7 @@ function recapHtml(facts, unit) {
   const per = facts.costUsd / Math.max(1, prs.length);
   const chips = [];
   if (files) chips.push(`${files} file${files === 1 ? "" : "s"} touched`);
-  chips.push(`${firstTry} first-try · ${retried} retried`);
-  chips.push(`$${per.toFixed(2)} per ${unit}`);
+  chips.push(`${firstTry} first-try · ${retried} retried`, `$${per.toFixed(2)} per ${unit}`);
   const spans = chips.map((c) => `<span>${escapeHtml(c)}</span>`);
   return `<p class="recap">${spans.join("")}</p>`;
 }
