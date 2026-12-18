@@ -1186,6 +1186,7 @@ function footerLinksHtml(facts, project) {
 }
 
 const SCRIPT = `(function () {
+  var NL = String.fromCharCode(10);
   var list = document.getElementById("pr-list");
   var cards = list ? Array.prototype.slice.call(list.querySelectorAll("li.pr")) : [];
   var chips = Array.prototype.slice.call(document.querySelectorAll("[data-filter-strategy]"));
@@ -1570,11 +1571,11 @@ const SCRIPT = `(function () {
   var bulkLinks = document.getElementById("pr-bulk-links");
   if (bulkLinks) bulkLinks.addEventListener("click", function () {
     var urls = selectedCards().map(function (card) { return card.getAttribute("data-url") || ""; }).filter(Boolean);
-    copyText(urls.join("\\n"), function () { flashLabel(bulkLinks, "Copied ✓"); });
+    copyText(urls.join(NL), function () { flashLabel(bulkLinks, "Copied ✓"); });
   });
   var bulkMd = document.getElementById("pr-bulk-md");
   if (bulkMd) bulkMd.addEventListener("click", function () {
-    copyText(selectedCards().map(cardMarkdown).join("\\n"), function () { flashLabel(bulkMd, "Copied ✓"); });
+    copyText(selectedCards().map(cardMarkdown).join(NL), function () { flashLabel(bulkMd, "Copied ✓"); });
   });
   var bulkClear = document.getElementById("pr-bulk-clear");
   if (bulkClear) bulkClear.addEventListener("click", function () {
@@ -1621,12 +1622,12 @@ const SCRIPT = `(function () {
     rows.forEach(function (row) {
       lines.push(cols.map(function (col) { return csvCell(row[col]); }).join(","));
     });
-    download(projectName + "-pull-requests.csv", lines.join("\\n") + "\\n", "text/csv");
+    download(projectName + "-pull-requests.csv", lines.join(NL) + NL, "text/csv");
   });
   var jsonBtn = document.getElementById("download-json");
   if (jsonBtn) jsonBtn.addEventListener("click", function () {
     var payload = { project: projectName, shiftId: shiftId, exportedAt: new Date().toISOString(), pullRequests: cards.map(cardRow) };
-    download(projectName + "-pull-requests.json", JSON.stringify(payload, null, 2) + "\\n", "application/json");
+    download(projectName + "-pull-requests.json", JSON.stringify(payload, null, 2) + NL, "application/json");
   });
   var presentBtn = document.getElementById("present-toggle");
   function setPresent(on) {

@@ -16,7 +16,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const STATE = join(ROOT, ".state");
 const RUNS = join(ROOT, "runs");
 const PORT = Number(process.env.PORT || process.argv[2] || 4317);
-const DONE_STATUSES = ["pr_opened", "fixed", "refactored", "skipped", "failed", "reverted"];
+const DONE_STATUSES = new Set(["pr_opened", "fixed", "refactored", "skipped", "failed", "reverted"]);
 
 function readJson(file) {
   try {
@@ -58,7 +58,7 @@ function findCurrent(queue, findings) {
     const fd = findings[item.key] ?? {};
     const status = fd.status ?? "ranked";
     counts[status] = (counts[status] ?? 0) + 1;
-    if (DONE_STATUSES.includes(status)) {
+    if (DONE_STATUSES.has(status)) {
       done += 1;
       continue;
     }
