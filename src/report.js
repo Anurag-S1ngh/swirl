@@ -294,7 +294,9 @@ function timelineFacts(ledger, log, startedAt, finishedAt) {
   const { patrols, patrolNew } = patrolStats(log, queueDoneMs);
   return {
     start: clockUtc(startMs),
+    startIso: new Date(startMs).toISOString(),
     end: clockUtc(endMs),
+    endIso: new Date(endMs).toISOString(),
     queueDone: clockUtc(queueDoneMs),
     queueDonePct: Math.min(100, Math.max(0, pct(queueDoneMs))),
     queueDoneMinutes: Math.max(0, Math.round((queueDoneMs - startMs) / 60000)),
@@ -546,6 +548,20 @@ function prProof(pr, proof) {
   return `<details class="pr-proof"><summary>Show proof &amp; links</summary><div class="proof-body">${linksHtml}<dl>${rows.join("")}</dl></div></details>\n`;
 }
 
+function ruleLink(rule) {
+  const raw = typeof rule === "string" ? rule.trim() : "";
+  const parts = raw.split(":");
+  if (parts.length === 2 && parts[0] && parts[1].startsWith("S")) {
+    const digits = parts[1].slice(1);
+    const isDigits = digits.length > 0 && [...digits].every((ch) => ch >= "0" && ch <= "9");
+    if (isDigits) {
+      const href = `https://rules.sonarsource.com/${encodeURIComponent(parts[0])}/RSPEC-${digits}/`;
+      return `<a class="pr-rule" href="${href}" target="_blank" rel="noopener noreferrer">${escapeHtml(raw)}</a>`;
+    }
+  }
+  return `<code class="pr-rule">${escapeHtml(raw || "—")}</code>`;
+}
+
 function prItem(pr, index, proof) {
   const esc = escapeHtml;
   const loc = location(pr) || pr.key;
@@ -555,6 +571,7 @@ function prItem(pr, index, proof) {
   const attemptTone = count > 1 ? "pill-yellow" : "pill-stone";
   const attempts = `${esc(pr.attempts)} attempt${count === 1 ? "" : "s"}`;
   const cleanUrl = typeof pr.url === "string" ? pr.url.trim() : "";
+  const safeUrl = isHttps(cleanUrl) ? cleanUrl : "";
   const fileHtml = isHttps(cleanUrl)
     ? `<a class="pr-file" href="${esc(cleanUrl)}" target="_blank" rel="noopener noreferrer">${esc(loc)}</a>`
     : `<span class="pr-file">${esc(loc)}</span>`;
@@ -562,10 +579,11 @@ function prItem(pr, index, proof) {
   const costHtml = pr.costUsd != null ? `<span class="pr-cost">$${pr.costUsd.toFixed(2)}</span>` : "";
   const checksHtml = pr.checks ? `<p class="pr-checks">${esc(pr.checks)}</p>` : "";
   const haystack = `${loc} ${pr.key} ${pr.rule || ""} ${strategy} ${pr.summary || ""} ${prNumber(pr.url)}`.toLowerCase();
-  return `<li class="pr" data-strategy="${esc(strategy)}" data-attempts="${esc(pr.attempts)}" data-cost="${esc(costAttr)}" data-file="${esc(loc)}" data-pr="${esc(prNumber(pr.url))}" data-order="${index}" data-search="${esc(haystack)}">
-<div class="pr-head"><span class="pr-num">${prLink(pr.url)}</span><button type="button" class="pr-key" data-copy="${esc(pr.key)}" data-label="${esc(pr.key)}" title="Copy finding key" aria-label="Copy finding key ${esc(pr.key)}">${esc(pr.key)}</button></div>
+  const pickLabel = prNumber(pr.url) ? `PR ${esc(prNumber(pr.url))}` : esc(pr.key);
+  return `<li class="pr" data-key="${esc(pr.key)}" data-strategy="${esc(strategy)}" data-attempts="${esc(pr.attempts)}" data-cost="${esc(costAttr)}" data-file="${esc(loc)}" data-rule="${esc(pr.rule || "")}" data-url="${esc(safeUrl)}" data-pr="${esc(prNumber(pr.url))}" data-order="${index}" data-search="${esc(haystack)}">
+<div class="pr-head"><label class="pr-pick"><input type="checkbox" class="pr-check" aria-label="Select ${pickLabel}"></label><span class="pr-num">${prLink(pr.url)}</span><button type="button" class="pr-key" data-copy="${esc(pr.key)}" data-label="${esc(pr.key)}" title="Copy finding key" aria-label="Copy finding key ${esc(pr.key)}">${esc(pr.key)}</button></div>
 ${fileHtml}
-<div class="pr-tags"><code class="pr-rule">${esc(pr.rule || "—")}</code><span class="pill ${attemptTone}">${attempts}</span><span class="pill ${strategyTone}">${esc(strategy)}</span>${costHtml}</div>
+<div class="pr-tags">${ruleLink(pr.rule)}<span class="pill ${attemptTone}">${attempts}</span><span class="pill ${strategyTone}">${esc(strategy)}</span>${costHtml}</div>
 <p class="pr-summary">${esc(pr.summary || "—")}</p>
 ${checksHtml}${prProof(pr, proof)}</li>`;
 }
@@ -593,7 +611,7 @@ function prTools(prs) {
   const sortPicker = `<div class="sort"><span class="sort-label" id="pr-sort-label">Sort</span><div class="picker"><button type="button" class="picker-btn" id="pr-sort-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="pr-sort-label pr-sort-btn"><span id="pr-sort-btn-text">Priority</span><svg class="picker-chev" viewBox="0 0 12 8" aria-hidden="true" focusable="false"><path d="M1 1.5 6 6.5 11 1.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><ul class="picker-menu" id="pr-sort-menu" role="listbox" aria-labelledby="pr-sort-label" hidden>${sortOptions}</ul></div></div>`;
   return `<div class="pr-tools">
 <div class="pr-tools-row"><input type="search" class="pr-search" id="pr-search" placeholder="Search file, rule, key or summary" aria-label="Search pull requests" autocomplete="off" spellcheck="false">${sortPicker}<span class="shown" id="pr-shown" aria-live="polite">Showing ${prs.length} of ${prs.length}</span></div>
-<div class="chips" role="group" aria-label="Filter pull requests">${chips.join("")}</div>
+<div class="pr-tools-row"><div class="chips" role="group" aria-label="Filter pull requests">${chips.join("")}</div><div class="view-controls"><button type="button" class="chip" id="pr-density" aria-pressed="false">Compact view</button><button type="button" class="chip" id="pr-group" aria-pressed="false">Group by folder</button></div></div>
 </div>`;
 }
 
@@ -627,7 +645,8 @@ function prSection(facts) {
 ${prTools(facts.prs)}
 ${prLegend(facts)}
 ${prList(facts.prs, facts.proofs)}
-<p class="pr-empty" id="pr-empty" hidden>No PRs match these filters. <button type="button" class="chip" id="pr-clear">Clear filters</button></p>`;
+<p class="pr-empty" id="pr-empty" hidden>No PRs match these filters. <button type="button" class="chip" id="pr-clear">Clear filters</button></p>
+<div class="pr-bulk" id="pr-bulk" hidden><span><b id="pr-bulk-count">0</b> selected</span><button type="button" class="chip" id="pr-bulk-links">Copy links</button><button type="button" class="chip" id="pr-bulk-md">Copy Markdown</button><button type="button" class="chip" id="pr-bulk-clear">Clear</button></div>`;
 }
 
 function itemLocHtml(loc) {
@@ -694,7 +713,7 @@ h1 { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: c
 h1 .accent { color: var(--coral); }
 .sub { margin: 14px 0 0; color: var(--muted); font-size: 15px; line-height: 1.6; }
 .sub code { display: inline-block; background: #f1eee6; border: 1px solid #e5e0d5; border-radius: 9px; padding: 2px 8px; font-family: var(--font-body); font-size: 12.5px; color: var(--muted); margin-right: 2px; }
-.window { display: inline-flex; align-items: center; margin: 0 0 18px; padding: 6px 14px; border-radius: 999px; background: #fff3d1; border: 1px solid #f3e0a8; color: #6b4a00; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.window { appearance: none; display: inline-flex; align-items: center; margin: 0 0 18px; padding: 6px 14px; border-radius: 999px; background: #fff3d1; border: 1px solid #f3e0a8; color: #6b4a00; font: inherit; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
 
 .stats { display: flex; flex-wrap: wrap; gap: 14px; margin: 30px 0 16px; }
 .stat { --tile: #ffffff; --tile-ink: var(--ink); --accent: #d8d2c5; flex: 1 1 150px; display: flex; flex-direction: column; gap: 2px; min-height: 116px; padding: 17px 18px 16px; border-radius: 24px; background: var(--tile); color: var(--tile-ink); border: 1px solid rgba(31, 29, 26, .07); }
@@ -780,7 +799,7 @@ p { margin: 0; }
 .picker-opt:hover, .picker-opt.is-active { background: var(--soft); }
 .picker-opt[aria-selected="true"] { font-weight: 700; color: var(--ink); }
 .picker-opt[aria-selected="true"]::after { content: "✓"; margin-left: auto; font-weight: 700; }
-.chip:focus-visible, .legend summary:focus-visible, .picker-btn:focus-visible, .pr-proof summary:focus-visible, .pr-key:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.chip:focus-visible, .legend summary:focus-visible, .picker-btn:focus-visible, .pr-proof summary:focus-visible, .pr-key:focus-visible, .window:focus-visible, .pr-check:focus-visible, .pr-bulk .chip:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 .shown { font-size: 12px; color: #777164; font-variant-numeric: tabular-nums; }
 .legend { margin: 0 0 18px; }
 .legend summary { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px; border: 1px dashed #cfc9bc; background: #fff; color: #555149; font-size: 12px; font-weight: 600; cursor: pointer; list-style: none; }
@@ -859,6 +878,63 @@ footer { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line);
 .to-top:hover { background: #fff; color: var(--ink); border: 1px solid var(--ink); }
 .to-top:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 
+/* timeline legend, grouping, selection, bulk bar, breakdown, fingerprint, present mode */
+.tl-seg { appearance: none; border: 0; padding: 0; cursor: pointer; }
+.tl-seg:hover, .tl-seg:focus-visible { filter: brightness(1.12); outline: 2px solid var(--ink); outline-offset: 1px; }
+.tl-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 10px 0 0; color: #555149; font-size: 12px; font-weight: 600; }
+.tl-key { display: inline-flex; align-items: center; }
+.tl-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; flex: none; }
+.tl-dot.tl-pr_opened { background: #16a866; }
+.tl-dot.tl-skipped { background: #f5b301; }
+.tl-dot.tl-failed { background: #f0552d; }
+.tl-dot.tl-reverted { background: #7a5af8; }
+.tl-dot.tl-unfinished { background: #b9b2a4; }
+.tl-dot.tl-retried { background: repeating-linear-gradient(135deg, #16a866 0 2px, #dff3e8 2px 4px); }
+.tl-dot.tl-patrol-dot { background: repeating-linear-gradient(90deg, #cfc9bc 0 2px, transparent 2px 5px); border: 1px solid #cfc9bc; }
+.pr-flash { outline: 3px solid var(--blue); outline-offset: 3px; }
+.pr.is-hot { border-color: var(--blue); }
+.pr-head { justify-content: flex-start; }
+.pr-key { margin-left: auto; }
+.pr-pick { display: inline-flex; align-items: center; margin-right: 2px; }
+.pr-check { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+a.pr-rule { text-decoration: none; }
+a.pr-rule:hover { text-decoration: underline; text-underline-offset: 2px; }
+.pr-list.is-compact { gap: 8px; }
+.pr-list.is-compact .pr { padding: 12px 16px; gap: 6px; border-radius: 16px; }
+.pr-list.is-compact .pr-summary, .pr-list.is-compact .pr-checks, .pr-list.is-compact .pr-proof { display: none; }
+.pr-list.is-compact .pr-file { font-size: 14px; }
+.pr-list.is-compact .pr-head { margin-bottom: 0; }
+.pr-group { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0 0; padding: 2px 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #777164; }
+.pr-group[hidden] { display: none; }
+.pr-group-count { background: var(--soft); border-radius: 999px; padding: 0 8px; font-size: 11px; letter-spacing: 0; }
+.view-controls { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.pr-bulk { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 16px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 12.5px; font-weight: 600; box-shadow: 0 16px 36px -18px rgba(0, 0, 0, .45); }
+.pr-bulk[hidden] { display: none; }
+.pr-bulk .chip { background: transparent; border-color: rgba(255, 255, 255, .3); color: #fff; }
+.pr-bulk .chip:hover { border-color: #fff; }
+.bd-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 26px; }
+.bd-col h3 { margin: 0 0 10px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #777164; }
+.bd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.bd-list li { display: grid; grid-template-columns: minmax(70px, 42%) minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 12.5px; }
+.bd-label { min-width: 0; overflow-wrap: anywhere; color: #3f3b34; font-weight: 600; }
+.bd-name { font-weight: 600; }
+.bd-bar { display: block; height: 8px; border-radius: 999px; background: var(--soft); overflow: hidden; }
+.bd-fill { display: block; height: 100%; border-radius: 999px; background: var(--blue); }
+.bd-fill.folder { background: var(--lilac); }
+.bd-count { font-variant-numeric: tabular-nums; font-weight: 700; color: #3f3b34; }
+.fingerprint { font-size: 11.5px; color: #777164; overflow-wrap: anywhere; }
+.fingerprint code { font-size: 10.5px; }
+html.presenting .toc, html.presenting .pr-tools, html.presenting .pr-proof summary, html.presenting .pr-bulk { display: none; }
+html.presenting .report-actions .chip:not(#present-toggle) { display: none; }
+html.presenting main { max-width: 1020px; padding-top: 48px; }
+html.presenting .prose { font-size: clamp(24px, 3vw, 32px); }
+html.presenting .pr-summary { font-size: 17px; line-height: 1.6; }
+html.presenting .pr-file { font-size: 17px; }
+html.presenting .stat-value { font-size: 30px; }
+html.presenting .stat { min-height: 124px; }
+section { scroll-margin-top: 76px; }
+.sec-breakdown h2::before { background: var(--lilac); }
+
 html[data-theme="dark"] { color-scheme: dark; --paper: #141311; --card: #1c1a17; --ink: #f3f0e9; --muted: #a8a295; --line: #302d27; --soft: #26231f; }
 html[data-theme="dark"] body { background: radial-gradient(900px 420px at 100% -8%, #1c2740 0%, rgba(28, 39, 64, 0) 62%), radial-gradient(700px 380px at -8% 18%, #33290f 0%, rgba(51, 41, 15, 0) 60%), var(--paper); color: var(--ink); }
 html[data-theme="dark"] a { color: #8ab4ff; }
@@ -895,6 +971,11 @@ html[data-theme="dark"] .shortcuts kbd { background: #26231f; color: #d3cec2; bo
 html[data-theme="dark"] mark { background: #5a4a1f; color: #fff3d1; }
 html[data-theme="dark"] .ok-dot { box-shadow: 0 0 0 3px rgba(22, 168, 102, .25); }
 
+html[data-theme="dark"] .tl-legend { color: #bfb9ab; }
+html[data-theme="dark"] .bd-col h3, html[data-theme="dark"] .bd-count, html[data-theme="dark"] .bd-label, html[data-theme="dark"] .fingerprint, html[data-theme="dark"] .pr-group { color: #b9b3a5; }
+html[data-theme="dark"] .pr-bulk { background: #f3f0e9; color: #171513; }
+html[data-theme="dark"] .pr-bulk .chip { border-color: rgba(23, 21, 19, .3); color: #171513; }
+html[data-theme="dark"] .bd-bar { background: #2a2722; }
 @media (max-width: 760px) {
   main { padding: 36px 16px 52px; }
   .stats { gap: 12px; }
@@ -911,6 +992,10 @@ html[data-theme="dark"] .ok-dot { box-shadow: 0 0 0 3px rgba(22, 168, 102, .25);
   .picker-opt { min-height: 40px; align-items: center; }
   .pr-proof summary { min-height: 40px; }
   .proof-body dl div { grid-template-columns: 1fr; gap: 2px; }
+  .view-controls { margin-left: 0; width: 100%; }
+  .bd-grid { grid-template-columns: 1fr; }
+  .pr-bulk { left: 12px; right: 12px; transform: none; justify-content: center; flex-wrap: wrap; }
+  .pr-check { width: 22px; height: 22px; }
   .legend dl div { grid-template-columns: 1fr; gap: 4px; }
   .log li { grid-template-columns: 1fr; gap: 6px; }
   .log time { justify-self: start; }
@@ -923,7 +1008,7 @@ html[data-theme="dark"] .ok-dot { box-shadow: 0 0 0 3px rgba(22, 168, 102, .25);
   html { scroll-behavior: auto; }
   body { background: #fff; }
   main { max-width: none; padding: 0; }
-  .toc, .pr-tools, .legend summary, .to-top, .report-actions, .shortcuts { display: none; }
+  .toc, .pr-tools, .legend summary, .to-top, .report-actions, .shortcuts, .pr-bulk { display: none; }
   section, .stat, .pr, .items li, .log li { break-inside: avoid; box-shadow: none; }
   .pr[hidden] { display: flex !important; }
   .pr-num a { white-space: normal; word-break: break-all; background: #fff; color: var(--ink); }
@@ -1006,21 +1091,61 @@ function buildDigest(project, facts, unit) {
 function timelineHtml(tl) {
   const esc = escapeHtml;
   const segs = tl.segments
-    .map((s) => `<span class="tl-seg tl-${esc(s.status)}${s.retried ? " tl-retry" : ""}" style="left:${s.left}%;width:${s.width}%" title="${esc(s.title)}"></span>`)
+    .map((s) => `<button type="button" class="tl-seg tl-${esc(s.status)}${s.retried ? " tl-retry" : ""}" data-key="${esc(s.key)}" style="left:${s.left}%;width:${s.width}%" title="${esc(s.title)}" aria-label="${esc(s.title)}"></button>`)
     .join("");
   const patrolWidth = Math.max(0, Math.round((100 - tl.queueDonePct) * 10) / 10);
   const patrol = patrolWidth > 0.5 ? `<span class="tl-patrol" style="left:${tl.queueDonePct}%;width:${patrolWidth}%" title="On patrol after the queue finished"></span>` : "";
   let note = `Queue done at ${tl.queueDone} UTC (${formatDuration(tl.queueDoneMinutes)} in)`;
   if (tl.patrols > 0) note += ` · ${tl.patrols} patrol check${tl.patrols === 1 ? "" : "s"} until ${tl.end} UTC · ${tl.patrolNew} new`;
-  return `<div class="tl-track" role="img" aria-label="Shift timeline, ${esc(note)}">${patrol}${segs}</div>
-<p class="tl-axis"><span>${esc(tl.start)} UTC</span><span>${esc(tl.end)} UTC</span></p>
+  const counts = {};
+  for (const s of tl.segments) counts[s.status] = (counts[s.status] ?? 0) + 1;
+  const labels = { pr_opened: "fixed", skipped: "needs a human", failed: "failed", reverted: "reverted", unfinished: "unfinished" };
+  const legend = [];
+  for (const key of ["pr_opened", "skipped", "failed", "reverted", "unfinished"]) {
+    if (counts[key]) legend.push(`<span class="tl-key"><i class="tl-dot tl-${key}" aria-hidden="true"></i>${counts[key]} ${labels[key]}</span>`);
+  }
+  const retried = tl.segments.filter((s) => s.retried).length;
+  if (retried) legend.push(`<span class="tl-key"><i class="tl-dot tl-retried" aria-hidden="true"></i>${retried} retried</span>`);
+  if (tl.patrols > 0) legend.push(`<span class="tl-key"><i class="tl-dot tl-patrol-dot" aria-hidden="true"></i>${tl.patrols} patrol check${tl.patrols === 1 ? "" : "s"}</span>`);
+  return `<div class="tl-track" role="group" aria-label="Shift timeline">${patrol}${segs}</div>
+<p class="tl-axis"><span data-iso="${esc(tl.startIso)}">${esc(tl.start)} UTC</span><span data-iso="${esc(tl.endIso)}">${esc(tl.end)} UTC</span></p>
+<p class="tl-legend">${legend.join("")}</p>
 <p class="tl-note">${esc(note)}</p>`;
+}
+
+function breakdownHtml(facts) {
+  const esc = escapeHtml;
+  const rules = new Map();
+  const folders = new Map();
+  for (const pr of facts.prs) {
+    const rule = pr.rule || "—";
+    rules.set(rule, (rules.get(rule) ?? 0) + 1);
+    const file = pr.file || "";
+    const cut = file.lastIndexOf("/");
+    const folder = cut > 0 ? file.slice(0, cut) : "(root)";
+    folders.set(folder, (folders.get(folder) ?? 0) + 1);
+  }
+  const rows = (map, tone) => {
+    const sorted = [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const max = sorted.length ? sorted[0][1] : 1;
+    const items = sorted.map(([name, n]) => {
+      const width = Math.max(4, Math.round((n / max) * 100));
+      const label = tone === "rule" ? ruleLink(name) : `<span class="bd-name">${esc(name)}</span>`;
+      return `<li><span class="bd-label">${label}</span><span class="bd-bar"><i class="bd-fill ${tone}" style="width:${width}%"></i></span><b class="bd-count">${n}</b></li>`;
+    });
+    return items.join("");
+  };
+  return `<div class="bd-grid">
+<div class="bd-col"><h3>By rule</h3><ul class="bd-list">${rows(rules, "rule")}</ul></div>
+<div class="bd-col"><h3>By folder</h3><ul class="bd-list">${rows(folders, "folder")}</ul></div>
+</div>`;
 }
 
 function reportSections({ facts, summary, scariest, unit }) {
   const esc = escapeHtml;
   const sections = [{ id: "summary", title: "Summary", cls: "sec-summary", body: `<p class="prose">${esc(summary)}</p>${recapHtml(facts, unit)}` }];
   if (facts.timeline) sections.push({ id: "timeline", title: "Night timeline", cls: "sec-timeline", body: timelineHtml(facts.timeline) });
+  if (facts.prs.length) sections.push({ id: "breakdown", title: "Breakdown", cls: "sec-breakdown", body: breakdownHtml(facts) });
   if (scariest) sections.push({ id: "scariest-find", title: "Scariest find", cls: "sec-scariest", body: `<p class="scariest">${esc(scariest)}</p>` });
   for (const [title, key] of LIST_SECTIONS) {
     if (facts[key].length) sections.push({ id: `sec-${key}`, title, cls: `sec-${key}`, body: itemList(facts[key]), count: facts[key].length });
@@ -1069,9 +1194,16 @@ const SCRIPT = `(function () {
   var search = document.getElementById("pr-search");
   var empty = document.getElementById("pr-empty");
   var clear = document.getElementById("pr-clear");
-  var state = { strategy: "all", retry: false, sort: "order", query: "" };
+  var densityBtn = document.getElementById("pr-density");
+  var groupBtn = document.getElementById("pr-group");
+  var bulk = document.getElementById("pr-bulk");
+  var bulkCount = document.getElementById("pr-bulk-count");
+  var state = { strategy: "all", retry: false, sort: "order", query: "", dense: false, group: false };
   function reducedMotion() {
     return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  function scrollBehavior() {
+    return reducedMotion() ? "auto" : "smooth";
   }
   function readUrl() {
     var hash = location.hash || "";
@@ -1084,6 +1216,8 @@ const SCRIPT = `(function () {
       else if (key === "retry") state.retry = value === "1";
       else if (key === "sort" && value) state.sort = value;
       else if (key === "q") state.query = value.trim().toLowerCase();
+      else if (key === "dense") state.dense = value === "1";
+      else if (key === "group") state.group = value === "1";
     });
     var known = false;
     chips.forEach(function (chip) { if (chip.getAttribute("data-filter-strategy") === state.strategy) known = true; });
@@ -1097,6 +1231,8 @@ const SCRIPT = `(function () {
     if (state.retry) parts.push("retry=1");
     if (state.sort !== "order") parts.push("sort=" + encodeURIComponent(state.sort));
     if (state.query) parts.push("q=" + encodeURIComponent(state.query));
+    if (state.dense) parts.push("dense=1");
+    if (state.group) parts.push("group=1");
     try {
       history.replaceState(null, "", parts.length ? "#prs?" + parts.join("&") : location.pathname + location.search);
     } catch (error) {}
@@ -1123,6 +1259,44 @@ const SCRIPT = `(function () {
     out += escapeHtmlText(text.slice(pos));
     el.innerHTML = out;
   }
+  function rebuildGroups() {
+    if (!list) return;
+    Array.prototype.slice.call(list.querySelectorAll(".pr-group")).forEach(function (g) { g.remove(); });
+    if (!state.group) return;
+    var last = null;
+    cards.forEach(function (card) {
+      var file = card.getAttribute("data-file") || "";
+      var cut = file.lastIndexOf("/");
+      var folder = cut === -1 ? "(root)" : file.slice(0, cut);
+      if (folder !== last) {
+        last = folder;
+        var head = document.createElement("li");
+        head.className = "pr-group";
+        head.setAttribute("role", "presentation");
+        var name = document.createElement("span");
+        name.textContent = folder;
+        var count = document.createElement("span");
+        count.className = "pr-group-count";
+        head.appendChild(name);
+        head.appendChild(count);
+        list.insertBefore(head, card);
+      }
+    });
+  }
+  function syncGroups() {
+    if (!list) return;
+    Array.prototype.slice.call(list.querySelectorAll(".pr-group")).forEach(function (head) {
+      var count = 0;
+      var node = head.nextElementSibling;
+      while (node && !node.classList.contains("pr-group")) {
+        if (node.classList.contains("pr") && !node.hidden) count += 1;
+        node = node.nextElementSibling;
+      }
+      var badge = head.querySelector(".pr-group-count");
+      if (badge) badge.textContent = String(count);
+      if (count === 0) head.setAttribute("hidden", ""); else head.removeAttribute("hidden");
+    });
+  }
   function apply() {
     var visible = 0;
     cards.forEach(function (card) {
@@ -1138,6 +1312,7 @@ const SCRIPT = `(function () {
     if (empty) {
       if (visible === 0) empty.removeAttribute("hidden"); else empty.setAttribute("hidden", "");
     }
+    syncGroups();
   }
   function applySort() {
     if (!list) return;
@@ -1148,6 +1323,16 @@ const SCRIPT = `(function () {
       if (state.sort === "attempts") return (Number(b.getAttribute("data-attempts")) || 0) - (Number(a.getAttribute("data-attempts")) || 0);
       return Number(a.getAttribute("data-order")) - Number(b.getAttribute("data-order"));
     }).forEach(function (card) { list.appendChild(card); });
+  }
+  function refresh() {
+    applySort();
+    rebuildGroups();
+    apply();
+  }
+  function applyView() {
+    if (list) list.classList.toggle("is-compact", state.dense);
+    if (densityBtn) densityBtn.setAttribute("aria-pressed", state.dense ? "true" : "false");
+    if (groupBtn) groupBtn.setAttribute("aria-pressed", state.group ? "true" : "false");
   }
   chips.forEach(function (chip) {
     chip.addEventListener("click", function () {
@@ -1178,6 +1363,17 @@ const SCRIPT = `(function () {
     apply();
     syncUrl();
     if (search) search.focus();
+  });
+  if (densityBtn) densityBtn.addEventListener("click", function () {
+    state.dense = !state.dense;
+    applyView();
+    syncUrl();
+  });
+  if (groupBtn) groupBtn.addEventListener("click", function () {
+    state.group = !state.group;
+    applyView();
+    refresh();
+    syncUrl();
   });
   var sortBtn = document.getElementById("pr-sort-btn");
   var sortText = document.getElementById("pr-sort-btn-text");
@@ -1257,8 +1453,52 @@ const SCRIPT = `(function () {
       if (on) sortText.textContent = opt.textContent.trim();
     });
   }
-  applySort();
-  apply();
+  applyView();
+  refresh();
+  function findCard(key) {
+    for (var i = 0; i < cards.length; i += 1) {
+      if (cards[i].getAttribute("data-key") === key) return cards[i];
+    }
+    return null;
+  }
+  function flashCard(card) {
+    card.classList.add("pr-flash");
+    window.setTimeout(function () { card.classList.remove("pr-flash"); }, 1800);
+  }
+  function revealCard(key) {
+    var card = findCard(key);
+    if (!card) return;
+    if (card.hidden) {
+      state.strategy = "all";
+      state.retry = false;
+      state.query = "";
+      if (search) search.value = "";
+      chips.forEach(function (chip) { chip.setAttribute("aria-pressed", chip.getAttribute("data-filter-strategy") === "all" ? "true" : "false"); });
+      if (retry) retry.setAttribute("aria-pressed", "false");
+      apply();
+      syncUrl();
+    }
+    card.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
+    flashCard(card);
+  }
+  Array.prototype.slice.call(document.querySelectorAll(".tl-seg")).forEach(function (seg) {
+    seg.addEventListener("click", function () {
+      var key = seg.getAttribute("data-key");
+      var card = findCard(key);
+      if (!card) return;
+      var proof = card.querySelector("details.pr-proof");
+      if (proof) proof.open = true;
+      revealCard(key);
+    });
+    seg.addEventListener("mouseenter", function () {
+      var card = findCard(seg.getAttribute("data-key"));
+      if (card) card.classList.add("is-hot");
+    });
+    seg.addEventListener("mouseleave", function () {
+      var card = findCard(seg.getAttribute("data-key"));
+      if (card) card.classList.remove("is-hot");
+    });
+  });
   function legacyCopy(text) {
     try {
       var area = document.createElement("textarea");
@@ -1281,7 +1521,7 @@ const SCRIPT = `(function () {
       navigator.clipboard.writeText(text).then(done, function () {});
     }
   }
-  function flashLabel(button, label, doneText) {
+  function flashLabel(button, doneText) {
     var original = button.getAttribute("data-label") || button.textContent;
     button.setAttribute("data-label", original);
     button.textContent = doneText;
@@ -1291,7 +1531,7 @@ const SCRIPT = `(function () {
     button.addEventListener("click", function () {
       copyText(button.getAttribute("data-copy"), function () {
         button.setAttribute("data-copied", "1");
-        flashLabel(button, button.getAttribute("data-label"), "Copied ✓");
+        flashLabel(button, "Copied ✓");
         window.setTimeout(function () { button.removeAttribute("data-copied"); }, 1400);
       });
     });
@@ -1299,33 +1539,161 @@ const SCRIPT = `(function () {
   var digestBtn = document.getElementById("copy-digest");
   if (digestBtn) digestBtn.addEventListener("click", function () {
     copyText(digestBtn.getAttribute("data-digest") || "", function () {
-      flashLabel(digestBtn, "", "Copied ✓");
+      flashLabel(digestBtn, "Copied ✓");
     });
   });
   var printBtn = document.getElementById("print-report");
   if (printBtn) printBtn.addEventListener("click", function () { window.print(); });
+  function selectedCards() {
+    return cards.filter(function (card) {
+      var box = card.querySelector(".pr-check");
+      return box && box.checked;
+    });
+  }
+  function updateBulk() {
+    var n = selectedCards().length;
+    if (bulkCount) bulkCount.textContent = String(n);
+    if (bulk) {
+      if (n > 0) bulk.removeAttribute("hidden"); else bulk.setAttribute("hidden", "");
+    }
+  }
+  Array.prototype.slice.call(document.querySelectorAll(".pr-check")).forEach(function (box) {
+    box.addEventListener("change", updateBulk);
+  });
+  function cardMarkdown(card) {
+    var url = card.getAttribute("data-url") || "";
+    var num = card.getAttribute("data-pr");
+    var label = num ? "#" + num : card.getAttribute("data-key");
+    var attempts = Number(card.getAttribute("data-attempts")) || 0;
+    return "- [" + label + "](" + url + ") — " + (card.getAttribute("data-file") || "") + " · " + (card.getAttribute("data-rule") || "") + " · " + (card.getAttribute("data-strategy") || "") + " · " + attempts + " attempt" + (attempts === 1 ? "" : "s");
+  }
+  var bulkLinks = document.getElementById("pr-bulk-links");
+  if (bulkLinks) bulkLinks.addEventListener("click", function () {
+    var urls = selectedCards().map(function (card) { return card.getAttribute("data-url") || ""; }).filter(Boolean);
+    copyText(urls.join("\\n"), function () { flashLabel(bulkLinks, "Copied ✓"); });
+  });
+  var bulkMd = document.getElementById("pr-bulk-md");
+  if (bulkMd) bulkMd.addEventListener("click", function () {
+    copyText(selectedCards().map(cardMarkdown).join("\\n"), function () { flashLabel(bulkMd, "Copied ✓"); });
+  });
+  var bulkClear = document.getElementById("pr-bulk-clear");
+  if (bulkClear) bulkClear.addEventListener("click", function () {
+    Array.prototype.slice.call(document.querySelectorAll(".pr-check")).forEach(function (box) { box.checked = false; });
+    updateBulk();
+  });
+  function cardRow(card) {
+    var checks = card.querySelector(".pr-checks");
+    var summary = card.querySelector(".pr-summary");
+    var file = card.querySelector(".pr-file");
+    return {
+      key: card.getAttribute("data-key") || "",
+      file: (file ? file.textContent : card.getAttribute("data-file")) || "",
+      rule: card.getAttribute("data-rule") || "",
+      strategy: card.getAttribute("data-strategy") || "",
+      attempts: Number(card.getAttribute("data-attempts")) || 0,
+      cost_usd: card.getAttribute("data-cost") === "" ? null : Number(card.getAttribute("data-cost")),
+      pr_url: card.getAttribute("data-url") || "",
+      checks: checks ? checks.textContent : "",
+      summary: summary ? summary.textContent : ""
+    };
+  }
+  function csvCell(value) {
+    return '"' + String(value === null || value === undefined ? "" : value).replaceAll('"', '""') + '"';
+  }
+  function download(name, text, type) {
+    var blob = new Blob([text], { type: type });
+    var link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
+  }
+  var main = document.getElementById("top");
+  var projectName = (main && main.getAttribute("data-project") ? main.getAttribute("data-project") : "shift").toLowerCase();
+  var shiftId = main && main.getAttribute("data-shift") ? main.getAttribute("data-shift") : "shift";
+  var csvBtn = document.getElementById("download-csv");
+  if (csvBtn) csvBtn.addEventListener("click", function () {
+    var rows = cards.map(cardRow);
+    var cols = ["key", "file", "rule", "strategy", "attempts", "cost_usd", "pr_url", "checks", "summary"];
+    var lines = [cols.join(",")];
+    rows.forEach(function (row) {
+      lines.push(cols.map(function (col) { return csvCell(row[col]); }).join(","));
+    });
+    download(projectName + "-pull-requests.csv", lines.join("\\n") + "\\n", "text/csv");
+  });
+  var jsonBtn = document.getElementById("download-json");
+  if (jsonBtn) jsonBtn.addEventListener("click", function () {
+    var payload = { project: projectName, shiftId: shiftId, exportedAt: new Date().toISOString(), pullRequests: cards.map(cardRow) };
+    download(projectName + "-pull-requests.json", JSON.stringify(payload, null, 2) + "\\n", "application/json");
+  });
+  var presentBtn = document.getElementById("present-toggle");
+  function setPresent(on) {
+    if (on) document.documentElement.classList.add("presenting");
+    else document.documentElement.classList.remove("presenting");
+    if (presentBtn) {
+      presentBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      presentBtn.textContent = on ? "Exit present" : "Present";
+    }
+  }
+  if (presentBtn) presentBtn.addEventListener("click", function () {
+    setPresent(!document.documentElement.classList.contains("presenting"));
+  });
   var themeBtn = document.getElementById("theme-toggle");
   var storedTheme = null;
   try { storedTheme = window.localStorage.getItem("report-theme"); } catch (error) {}
   var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   var theme = storedTheme === "dark" || storedTheme === "light" ? storedTheme : (prefersDark ? "dark" : "light");
-  function applyTheme(next) {
-    theme = next;
-    if (next === "dark") document.documentElement.setAttribute("data-theme", "dark");
+  function applyTheme(prev) {
+    if (prev === "dark") document.documentElement.setAttribute("data-theme", "dark");
     else document.documentElement.removeAttribute("data-theme");
     if (themeBtn) {
-      themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
-      themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
+      themeBtn.setAttribute("aria-pressed", prev === "dark" ? "true" : "false");
+      themeBtn.textContent = prev === "dark" ? "Light mode" : "Dark mode";
     }
   }
   applyTheme(theme);
   if (themeBtn) themeBtn.addEventListener("click", function () {
-    var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    applyTheme(next);
-    try { window.localStorage.setItem("report-theme", next); } catch (error) {}
+    theme = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(theme);
+    try { window.localStorage.setItem("report-theme", theme); } catch (error) {}
   });
   window.addEventListener("beforeprint", function () { document.documentElement.removeAttribute("data-theme"); });
   window.addEventListener("afterprint", function () { applyTheme(theme); });
+  var winEl = document.querySelector(".window");
+  var tzStored = null;
+  try { tzStored = window.localStorage.getItem("report-tz"); } catch (error) {}
+  var tz = tzStored === "local" ? "local" : "utc";
+  var localFmt = null;
+  if (window.Intl) {
+    try { localFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (error) {}
+  }
+  function localStamp(iso) {
+    try { return localFmt && iso ? localFmt.format(new Date(iso)) : ""; } catch (error) { return ""; }
+  }
+  var axis = Array.prototype.slice.call(document.querySelectorAll(".tl-axis span[data-iso]"));
+  axis.forEach(function (sp) {
+    sp.setAttribute("data-utc-label", sp.textContent);
+    sp.setAttribute("data-local-label", localStamp(sp.getAttribute("data-iso")));
+  });
+  if (winEl) {
+    winEl.setAttribute("data-local-label", localStamp(winEl.getAttribute("data-start")) + " → " + localStamp(winEl.getAttribute("data-end")));
+  }
+  function applyTz(next) {
+    tz = next;
+    if (winEl) {
+      winEl.textContent = tz === "local" ? winEl.getAttribute("data-local-label") : winEl.getAttribute("data-utc");
+      winEl.title = tz === "local" ? "Showing your local time · click for UTC" : "Showing UTC · click for your local time";
+    }
+    axis.forEach(function (sp) { sp.textContent = tz === "local" ? sp.getAttribute("data-local-label") : sp.getAttribute("data-utc-label"); });
+  }
+  applyTz(tz);
+  if (winEl) winEl.addEventListener("click", function () {
+    var next = tz === "local" ? "utc" : "local";
+    applyTz(next);
+    try { window.localStorage.setItem("report-tz", next); } catch (error) {}
+  });
   document.addEventListener("keydown", function (event) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     var target = event.target;
@@ -1333,6 +1701,7 @@ const SCRIPT = `(function () {
     var typing = tag === "input" || tag === "textarea" || tag === "select" || (target && target.isContentEditable);
     var key = event.key;
     if (key === "Escape") {
+      if (document.documentElement.classList.contains("presenting")) { setPresent(false); return; }
       if (sortBtn && sortMenu && !sortMenu.hasAttribute("hidden")) { closeSort(); sortBtn.focus(); return; }
       if (search && document.activeElement === search) {
         if (search.value) { search.value = ""; state.query = ""; apply(); syncUrl(); } else { search.blur(); }
@@ -1347,24 +1716,17 @@ const SCRIPT = `(function () {
     }
     if (key === "p" || key === "P") {
       var prSec = document.getElementById("pull-requests");
-      if (prSec) prSec.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" });
+      if (prSec) prSec.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+      return;
+    }
+    if (key === "f" || key === "F") {
+      setPresent(!document.documentElement.classList.contains("presenting"));
       return;
     }
     if (key === "t" || key === "T") {
-      window.scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" });
+      window.scrollTo({ top: 0, behavior: scrollBehavior() });
     }
   });
-  var winEl = document.querySelector(".window");
-  if (winEl && winEl.getAttribute("data-start") && winEl.getAttribute("data-end") && window.Intl) {
-    try {
-      var fmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-      var from = new Date(winEl.getAttribute("data-start"));
-      var to = new Date(winEl.getAttribute("data-end"));
-      if (!isNaN(from.getTime()) && !isNaN(to.getTime())) {
-        winEl.title = "Your local time: " + fmt.format(from) + " → " + fmt.format(to);
-      }
-    } catch (error) {}
-  }
   var tocLinks = Array.prototype.slice.call(document.querySelectorAll(".toc a"));
   if (tocLinks.length && "IntersectionObserver" in window) {
     var byId = {};
@@ -1393,15 +1755,16 @@ function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
   const sub = subLine(project, facts.shiftId);
   const win = runWindow(facts);
   const winAttrs = ` data-start="${esc(facts.startedAt ?? "")}" data-end="${esc(facts.finishedAt ?? "")}"`;
-  const winHtml = win ? `<p class="window"${winAttrs}>${esc(win)}</p>\n` : "";
+  const winHtml = win ? `<button type="button" class="window"${winAttrs} data-utc="${esc(win)}" title="Click to switch between UTC and your local time">${esc(win)}</button>\n` : "";
   const cards = statCards(facts, unit);
   const meta = metaHtml(facts);
   const attention = attentionHtml(facts);
   const digest = buildDigest(project, facts, unit);
-  const actions = `<div class="report-actions"><button type="button" class="chip" id="copy-digest" data-digest="${esc(digest)}">Copy summary for Slack</button><button type="button" class="chip" id="print-report">Print / PDF</button><button type="button" class="chip" id="theme-toggle" aria-pressed="false">Dark mode</button></div>\n`;
+  const actions = `<div class="report-actions"><button type="button" class="chip" id="copy-digest" data-digest="${esc(digest)}">Copy summary for Slack</button><button type="button" class="chip" id="print-report">Print / PDF</button><button type="button" class="chip" id="download-csv">Download CSV</button><button type="button" class="chip" id="download-json">Download JSON</button><button type="button" class="chip" id="present-toggle" aria-pressed="false">Present</button><button type="button" class="chip" id="theme-toggle" aria-pressed="false">Dark mode</button></div>\n`;
   const sections = reportSections({ facts, summary, scariest, unit });
   const toc = tocNav(sections);
   const body = sections.map(sectionHtml).join("\n");
+  const fingerprint = facts.logSha256 ? `<p class="fingerprint">Run log SHA-256: <code>${esc(facts.logSha256)}</code> — verify with <code>shasum -a 256 runs/${esc(facts.shiftId)}.jsonl</code></p>\n` : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -1413,7 +1776,7 @@ ${STYLE}
 </style>
 </head>
 <body>
-<main id="top">
+<main id="top" data-shift="${esc(facts.shiftId)}" data-project="${esc(name)}">
 <header class="hero">
 <div class="hero-copy">
 ${winHtml}<h1>${heading}<span class="accent" aria-hidden="true">.</span></h1>
@@ -1426,8 +1789,8 @@ ${cards}
 ${meta}${attention}${actions}${toc}
 ${body}
 <footer>
-${footerLinksHtml(facts, project)}<p class="shortcuts">Shortcuts: <kbd>/</kbd> search · <kbd>p</kbd> pull requests · <kbd>t</kbd> top</p>
-<p>${FOOTER}</p>
+${footerLinksHtml(facts, project)}<p class="shortcuts">Shortcuts: <kbd>/</kbd> search · <kbd>p</kbd> pull requests · <kbd>f</kbd> present · <kbd>t</kbd> top</p>
+${fingerprint}<p>${FOOTER}</p>
 <p>Generated ${esc(generatedAt)}</p>
 </footer>
 </main>
@@ -1447,9 +1810,10 @@ function nowMillis(now) {
   return Number.isFinite(parsed) ? parsed : Date.now();
 }
 
-export function buildReport({ project, ledger, events = [], prose = null, now = new Date() }) {
+export function buildReport({ project, ledger, events = [], prose = null, now = new Date(), logSha256 = "" }) {
   const nowMs = nowMillis(now);
   const facts = buildFacts(ledger, events, nowMs);
+  facts.logSha256 = typeof logSha256 === "string" ? logSha256 : "";
   const unit = project.unit === "target" ? "target" : "finding";
   const resolved = resolveProse(prose);
   const summary = resolved.text ?? fallbackSummary(facts, unit);

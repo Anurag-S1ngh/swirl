@@ -340,7 +340,7 @@ test("HTML is a single self-contained light page with inline styles, stat cards 
   assert.ok(html.includes('<div class="stats">'));
   assert.ok(html.includes('<div class="stat">'));
   assert.ok(html.includes('<ol class="pr-list" id="pr-list">'));
-  assert.equal((html.match(/<li class="pr" data-strategy=/g) || []).length, 2);
+  assert.equal((html.match(/<li class="pr" data-key=/g) || []).length, 2);
   assert.ok(html.includes('<p class="pr-summary">Logs the error and rethrows</p>'));
   assert.ok(html.includes('<a class="pr-file" href="https://github.com/acme/uptime-kuma/pull/12" target="_blank" rel="noopener noreferrer">server/auth/login.js:10</a>'));
   assert.ok(html.includes("1 attempt"));
@@ -444,4 +444,29 @@ test("proof drawer, timeline, budget gauge, extra sorts and theme hooks", () => 
   assert.ok(html.includes('data-sort="attempts"'));
   assert.ok(html.includes('href="index.html"'));
   assert.ok(html.includes("<kbd>/</kbd>"));
+  assert.ok(html.includes('class="tl-legend"'));
+  assert.ok(html.includes('class="pr-check"'));
+  assert.ok(html.includes('id="pr-bulk"'));
+  assert.ok(html.includes('id="download-csv"'));
+  assert.ok(html.includes('id="download-json"'));
+  assert.ok(html.includes('id="present-toggle"'));
+  assert.ok(html.includes('id="pr-density"'));
+  assert.ok(html.includes('id="pr-group"'));
+  assert.ok(html.includes("Breakdown"));
+  assert.ok(html.includes("rules.sonarsource.com/javascript/RSPEC-2486/"));
+});
+
+test("log SHA-256 fingerprint renders in the footer when provided", () => {
+  const { html } = buildReport({ project, ledger: makeLedger(), events, now: NOW, logSha256: "abc123" });
+  assert.ok(html.includes("Run log SHA-256: <code>abc123</code>"));
+  assert.ok(html.includes("shasum -a 256 runs/shift-2026-12-16T22-00-00-000Z-ab12cd34.jsonl"));
+});
+
+test("the inline report script is valid JavaScript", async () => {
+  const { html } = build();
+  const start = html.indexOf("<script>") + "<script>".length;
+  const end = html.lastIndexOf("</script>");
+  const script = html.slice(start, end).trim();
+  const { Script } = await import("node:vm");
+  assert.doesNotThrow(() => new Script(script));
 });

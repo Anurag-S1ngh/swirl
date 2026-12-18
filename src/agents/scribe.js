@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildReport } from "../report.js";
@@ -24,14 +25,20 @@ export function readEvents(file) {
  * writes a short summary and names the scariest swallowed error it fixed. Without a model (stub mode,
  * or the model fails) the report still renders with a factual sentence instead.
  */
+function sha256File(file) {
+  if (!existsSync(file)) return "";
+  return createHash("sha256").update(readFileSync(file)).digest("hex");
+}
+
 export async function writeMorningReport(config, ledger, runLogFile, { project = PROJECT } = {}) {
   const events = readEvents(runLogFile);
-  const draft = buildReport({ project: { ...project, targetRepo: config.github?.repo ?? project.targetRepo }, ledger, events });
+  const logSha256 = sha256File(runLogFile);
+  const draft = buildReport({ project: { ...project, targetRepo: config.github?.repo ?? project.targetRepo }, ledger, events, logSha256 });
   let prose = null;
   if (config.mode === "live" && process.env.SWIRL_SCRIBE_PROSE !== "0") {
     prose = await writeProse(config, draft.facts, ledger).catch(() => null);
   }
-  const report = prose ? buildReport({ project, ledger, events, prose }) : draft;
+  const report = prose ? buildReport({ project, ledger, events, prose, logSha256 }) : draft;
   mkdirSync(config.runsDir, { recursive: true });
   const markdownFile = join(config.runsDir, `${ledger.shiftId}.report.md`);
   const htmlFile = join(config.runsDir, `${ledger.shiftId}.report.html`);

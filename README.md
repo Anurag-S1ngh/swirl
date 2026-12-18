@@ -10,6 +10,8 @@ Target in this repo: a fork of [uptime-kuma](https://github.com/louislam/uptime-
 
 ## Results
 
+![Swirl night shift](runs/badge.svg)
+
 One unattended **6h 30m** shift (17 Dec 18:38 → 18 Dec 01:09 UTC), started and left alone — no restarts needed:
 
 | | |

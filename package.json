@@ -8,7 +8,8 @@
     "start:stub": "SWIRL_MODE=stub node src/shift.js",
     "start:live": "SWIRL_MODE=live node src/shift.js",
     "night-shift": "SWIRL_MODE=live scripts/night-shift.sh",
-    "index": "node scripts/shift-index.js"
+    "index": "node scripts/shift-index.js",
+    "live": "node scripts/live-server.js"
   },
   "keywords": [],
   "author": "",

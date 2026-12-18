@@ -11,15 +11,22 @@ body { margin: 0; background: radial-gradient(900px 420px at 100% -8%, #e9f1ff 0
 main { max-width: 860px; margin: 0 auto; padding: 64px 24px 72px; }
 h1 { margin: 0; font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Segoe UI", system-ui, sans-serif; font-size: clamp(36px, 5.8vw, 54px); font-weight: 800; letter-spacing: -.03em; line-height: 1; }
 h1 .accent { color: #f0552d; }
-.sub { margin: 14px 0 28px; color: var(--muted); font-size: 15px; }
+.sub { margin: 14px 0 22px; color: var(--muted); font-size: 15px; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
+.totals { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 0 0 22px; padding: 16px 20px; background: var(--card); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
+.total { display: flex; flex-direction: column; gap: 1px; }
+.total b { font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Segoe UI", system-ui, sans-serif; font-size: 22px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.total span { font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.spark-wrap { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.spark { width: 120px; height: 28px; display: block; }
 .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
 .shift { background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 20px 22px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
 .shift-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .shift-when { font-size: 13px; font-weight: 600; color: #3f3b34; font-variant-numeric: tabular-nums; }
 .shift-dur { font-size: 12px; color: var(--muted); margin-left: auto; font-weight: 600; }
 .shift-id { margin: 0 0 12px; font-size: 12px; color: #8a8579; overflow-wrap: anywhere; }
-.shift-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.shift-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.shift-delta { margin: 0 0 12px; font-size: 12px; color: var(--muted); font-weight: 600; }
 .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1.4; background: var(--soft); color: #3f3b34; white-space: nowrap; }
 .pill-green { background: #e2f6ec; color: #0b5e3a; }
 .pill-yellow { background: #fff3d1; color: #6b4a00; }
@@ -37,6 +44,7 @@ footer { margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--line);
   main { padding: 36px 16px 52px; }
   .shift { padding: 18px 16px; border-radius: 20px; }
   .shift-dur { margin-left: 0; }
+  .spark-wrap { margin-left: 0; }
 }
 </style>
 </head>
@@ -46,11 +54,18 @@ footer { margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--line);
 <h1>Swirl shift history<span class="accent">.</span></h1>
 <p class="sub">Every committed morning report in <code>runs/</code>, newest first.</p>
 </header>
+<div class="totals">
+<div class="total"><b>2</b><span>shifts</span></div>
+<div class="total"><b>54</b><span>PRs opened</span></div>
+<div class="total"><b>$8.78</b><span>total estimated cost</span></div>
+<div class="total"><b>$0.16</b><span>avg per PR</span></div>
+<div class="spark-wrap"><svg class="spark" viewBox="0 0 120 28" role="img" aria-label="PRs per shift"><polyline points="4,9 116,4" fill="none" stroke="#16a866" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="116" cy="4" r="3" fill="#16a866"/></svg><span>PRs per shift</span></div></div>
 <ol class="list">
 <li class="shift">
 <div class="shift-head"><span class="pill pill-green">complete</span><span class="pill pill-ink">latest</span><span class="shift-when">17 Dec, 18:38 → 18 Dec, 01:09 UTC</span><span class="shift-dur">6h 30m</span></div>
 <p class="shift-id">shift-2026-12-17T18-38-44-365Z-ad3788ca</p>
 <div class="shift-pills"><span class="pill pill-green">31 of 31 fixed</span><span class="pill pill-mint">$4.09 estimated</span></div>
+<p class="shift-delta">vs previous shift: +8 fixed, -$0.60 cost</p>
 <div class="shift-links"><a class="open" href="shift-2026-12-17T18-38-44-365Z-ad3788ca.report.html">Open report →</a><a href="shift-2026-12-17T18-38-44-365Z-ad3788ca.report.md">Markdown</a></div>
 </li>
 <li class="shift">
