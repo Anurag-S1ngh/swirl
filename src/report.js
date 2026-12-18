@@ -483,7 +483,7 @@ h1 { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: c
 h1 .accent { color: var(--coral); }
 .sub { margin: 16px 0 0; max-width: 56ch; color: var(--muted); font-size: 15px; line-height: 1.6; }
 .sub code { display: inline-block; background: #f1eee6; border: 1px solid #e5e0d5; border-radius: 9px; padding: 2px 8px; font-family: var(--font-body); font-size: 12.5px; color: var(--muted); margin-right: 2px; }
-.window { display: inline-flex; align-items: center; margin: 12px 0 0; padding: 5px 12px; border-radius: 999px; background: #f1eee6; border: 1px solid #e5e0d5; color: var(--muted); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.window { display: inline-flex; align-items: center; margin: 0 0 16px; padding: 5px 12px; border-radius: 999px; background: #e8f0fe; border: 1px solid #d3e0f8; color: #445a80; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .hero-art { justify-self: end; width: 100%; max-width: 268px; }
 .hero-art svg { display: block; width: 100%; height: auto; }
 
@@ -861,9 +861,9 @@ ${STYLE}
 <main id="top">
 <header class="hero">
 <div class="hero-copy">
-<h1>${heading}<span class="accent" aria-hidden="true">.</span></h1>
+${winHtml}<h1>${heading}<span class="accent" aria-hidden="true">.</span></h1>
 <p class="sub">${sub}</p>
-${winHtml}</div>
+</div>
 <div class="hero-art" aria-hidden="true">${HERO_ART}</div>
 </header>
 <div class="stats">
