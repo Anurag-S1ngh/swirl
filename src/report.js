@@ -317,12 +317,10 @@ function prItem(pr) {
   const attemptTone = count > 1 ? "pill-yellow" : "pill-stone";
   const attempts = `${esc(pr.attempts)} attempt${count === 1 ? "" : "s"}`;
   return `<li class="pr">
-<span class="pr-num">${prLink(pr.url)}</span>
-<div class="pr-body">
-<div class="pr-line"><span class="pr-file">${esc(loc)}</span><span class="pr-tags"><code class="pr-rule">${esc(pr.rule || "—")}</code><span class="pill ${attemptTone}">${attempts}</span><span class="pill ${strategyTone}">${esc(strategy)}</span></span></div>
+<div class="pr-head"><span class="pr-num">${prLink(pr.url)}</span><code class="pr-key">${esc(pr.key)}</code></div>
+<span class="pr-file">${esc(loc)}</span>
+<div class="pr-tags"><code class="pr-rule">${esc(pr.rule || "—")}</code><span class="pill ${attemptTone}">${attempts}</span><span class="pill ${strategyTone}">${esc(strategy)}</span></div>
 <p class="pr-summary">${esc(pr.summary || "—")}</p>
-<code class="pr-key">${esc(pr.key)}</code>
-</div>
 </li>`;
 }
 
@@ -429,20 +427,19 @@ p { margin: 0; }
 .prose { font-family: var(--font-display); font-size: clamp(19px, 2.4vw, 24px); line-height: 1.35; font-weight: 700; letter-spacing: -.015em; color: var(--ink); white-space: pre-line; }
 .scariest { border-left: 4px solid var(--coral); border-radius: 4px 14px 14px 4px; background: #fff4ee; padding: 12px 16px; font-weight: 550; font-size: 15px; line-height: 1.55; }
 
-.pr-list { margin: 0; padding: 0; list-style: none; }
-.pr { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 14px; padding: 18px 2px; border-top: 1px solid #f0ece3; }
-.pr:first-child { border-top: 0; padding-top: 2px; }
-.pr:last-child { padding-bottom: 2px; }
-.pr-num a { display: inline-flex; align-items: center; justify-content: center; min-width: 48px; padding: 6px 10px; border-radius: 999px; border: 1.5px solid var(--ink); color: var(--ink); font-weight: 700; font-size: 12.5px; text-decoration: none; line-height: 1.2; white-space: nowrap; transition: background-color .18s ease, color .18s ease; }
+.sec-prs { background: transparent; border: 0; box-shadow: none; padding: 0; }
+.sec-prs h2 { margin: 0 0 14px 6px; }
+.pr-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.pr { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 17px 18px 16px; border-radius: 22px; background: #fff; border: 1px solid var(--line); box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 20px 38px -34px rgba(31, 29, 26, .28); }
+.pr-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
+.pr-num a { display: inline-flex; align-items: center; justify-content: center; min-width: 48px; padding: 5px 10px; border-radius: 999px; border: 1.5px solid var(--ink); color: var(--ink); font-weight: 700; font-size: 12.5px; text-decoration: none; line-height: 1.2; white-space: nowrap; transition: background-color .18s ease, color .18s ease; }
 .pr-num a:hover { background: var(--ink); color: #fff; }
-.pr-num .url { display: inline-block; max-width: 64px; }
-.pr-body { display: grid; gap: 8px; min-width: 0; }
-.pr-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.pr-file { font-weight: 650; font-size: 14.5px; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+.pr-num .url { display: inline-block; max-width: 120px; }
 .pr-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .pr-rule { display: inline-block; font-size: 11px; line-height: 1.5; background: var(--soft); border-radius: 7px; padding: 2px 6px; color: #3f3b34; }
-.pr-summary { color: #3f3b34; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
-.pr-key { justify-self: start; display: inline-block; font-size: 10.5px; line-height: 1.5; color: #8a8579; background: #faf8f3; border: 1px solid #f0ece3; border-radius: 7px; padding: 1px 6px; }
+.pr-file { font-weight: 700; font-size: 15px; line-height: 1.35; letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
+.pr-summary { color: #4a463e; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.pr-key { display: inline-block; font-size: 10.5px; line-height: 1.5; color: #8a8579; background: #faf8f3; border: 1px solid #f0ece3; border-radius: 7px; padding: 1px 6px; }
 .loc { color: var(--muted); font-size: 13px; word-break: break-word; }
 .muted { color: #8a8579; }
 .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.4; background: var(--soft); color: #3f3b34; white-space: nowrap; }
@@ -470,8 +467,9 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
   .stat { min-height: 100px; padding: 13px 14px 12px; border-radius: 20px; }
   .stat-value { font-size: 22px; }
   section { padding: 18px 16px 20px; border-radius: 22px; }
-  .pr { grid-template-columns: 1fr; gap: 8px; padding: 16px 0; }
-  .pr-num a { padding: 7px 12px; }
+  .pr-list { grid-template-columns: 1fr; gap: 12px; }
+  .pr { padding: 16px 16px 15px; border-radius: 20px; }
+  .pr-num a { padding: 6px 11px; }
   .log li { grid-template-columns: 1fr; gap: 6px; }
   .log time { justify-self: start; }
 }
