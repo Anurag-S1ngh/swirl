@@ -477,9 +477,6 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
   .stat-value { font-size: 20px; }
   .stat-label { font-size: 10px; }
 }
-@media (min-width: 1280px) {
-  .pr-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media print {
   body { background: #fff; }
   main { max-width: none; padding: 0; }
