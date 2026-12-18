@@ -23,6 +23,7 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: radial-gradient(900px 420px at 100% -8%, #e9f1ff 0%, rgba(233, 241, 255, 0) 62%), radial-gradient(700px 380px at -8% 18%, #fff3d6 0%, rgba(255, 243, 214, 0) 60%), var(--paper); color: var(--ink); font: 15px/1.55 var(--font-body); -webkit-font-smoothing: antialiased; }
 main { max-width: 860px; margin: 0 auto; padding: 30px 24px 60px; }
 a { color: #1d4ed8; text-decoration-thickness: 1px; text-underline-offset: 2px; word-break: break-word; }
@@ -36,6 +37,8 @@ h1 { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: c
 h1 .accent { color: var(--coral); }
 .sub { margin: 16px 0 0; max-width: 56ch; color: var(--muted); font-size: 15px; line-height: 1.6; }
 .sub code { display: inline-block; background: #fff; border: 1px solid var(--line); border-radius: 9px; padding: 2px 8px; font-size: 12.5px; color: var(--ink); margin-right: 2px; }
+.window { display: inline-flex; align-items: center; gap: 8px; margin: 12px 0 0; padding: 5px 12px; border-radius: 999px; background: #fff; border: 1px solid var(--line); color: #555149; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.window::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); box-shadow: 0 0 0 3px #fff3d1; }
 .hero-art { justify-self: end; width: 100%; max-width: 268px; }
 .hero-art svg { display: block; width: 100%; height: auto; }
 
@@ -53,10 +56,15 @@ h1 .accent { color: var(--coral); }
 .stat.tone-stone { --tile: #efede7; --accent: #b9b2a4; }
 .stat.tone-mint { --tile: #e2f6ec; --accent: #16a866; }
 
-.meta { margin: 4px 0 24px; display: flex; flex-wrap: wrap; gap: 8px; font-size: 12.5px; }
+.meta { margin: 4px 0 16px; display: flex; flex-wrap: wrap; gap: 8px; font-size: 12.5px; }
 .meta span { display: inline-flex; align-items: center; padding: 5px 12px; border-radius: 999px; background: #fff; border: 1px solid var(--line); color: #555149; font-weight: 600; }
 
-section { background: var(--card); border: 1px solid var(--line); border-radius: 26px; padding: 24px 26px 26px; margin: 0 0 16px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
+.toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 18px; }
+.toc a { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: #fff; border: 1px solid var(--line); color: #3f3b34; text-decoration: none; font-size: 12.5px; font-weight: 600; transition: border-color .15s ease; }
+.toc a:hover { border-color: var(--ink); }
+.toc .count { background: var(--soft); border-radius: 999px; padding: 0 7px; font-size: 11px; color: #555149; font-variant-numeric: tabular-nums; }
+
+section { background: var(--card); border: 1px solid var(--line); border-radius: 26px; padding: 24px 26px 26px; margin: 0 0 16px; scroll-margin-top: 16px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
 h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 16px; font-family: var(--font-display); font-size: 12.5px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: #6b665d; }
 h2::before { content: ""; width: 9px; height: 9px; border-radius: 3px; background: #cfc9bc; flex: none; }
 .sec-summary h2::before { background: var(--yellow); }
@@ -72,25 +80,55 @@ p { margin: 0; }
 
 .sec-prs { background: transparent; border: 0; box-shadow: none; padding: 0; }
 .sec-prs h2 { margin: 0 0 14px 6px; }
+.pr-passed { display: flex; align-items: flex-start; gap: 9px; margin: 0 0 14px; color: #3f3b34; font-size: 13px; font-weight: 600; line-height: 1.5; }
+.ok-dot { flex: none; width: 9px; height: 9px; margin-top: 5px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px #d9f3e5; }
+.pr-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { appearance: none; display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: #3f3b34; font: inherit; font-size: 12px; font-weight: 600; line-height: 1.4; cursor: pointer; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+.chip:hover { border-color: #b9b2a4; }
+.chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.chip > span:last-child { opacity: .65; font-variant-numeric: tabular-nums; }
+.chip-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.chip-dot.pill-green { background: #16a866; }
+.chip-dot.pill-blue { background: #3f7cff; }
+.chip-dot.pill-coral { background: #f0552d; }
+.chip-dot.pill-yellow { background: #f5b301; }
+.chip-dot.pill-stone { background: #b9b2a4; }
+.sort { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #555149; }
+.sort select { font: inherit; color: #3f3b34; background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 4px 9px; cursor: pointer; }
+.sort select:focus-visible, .chip:focus-visible, .legend summary:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.shown { font-size: 12px; color: #777164; font-variant-numeric: tabular-nums; }
+.legend { margin: 0 0 14px; }
+.legend summary { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px; border: 1px dashed #cfc9bc; background: #fff; color: #555149; font-size: 12px; font-weight: 600; cursor: pointer; list-style: none; }
+.legend summary::-webkit-details-marker { display: none; }
+.legend summary::before { content: "+"; font-weight: 700; line-height: 1; }
+.legend[open] summary::before { content: "–"; }
+.legend dl { display: grid; gap: 8px; margin: 11px 0 0; }
+.legend dl div { display: grid; grid-template-columns: minmax(150px, max-content) minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.legend dt { margin: 0; }
+.legend dd { margin: 0; color: #4a463e; font-size: 13px; line-height: 1.5; }
+
 .pr-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 0; padding: 0; list-style: none; }
 .pr { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 17px 18px 16px; border-radius: 22px; background: #fff; border: 1px solid var(--line); }
+.pr[hidden] { display: none; }
 .pr-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
 .pr-num a { display: inline-flex; align-items: center; justify-content: center; min-width: 48px; padding: 5px 10px; border-radius: 999px; border: 1.5px solid var(--ink); color: var(--ink); font-weight: 700; font-size: 12.5px; text-decoration: none; line-height: 1.2; white-space: nowrap; transition: background-color .18s ease, color .18s ease; }
 .pr-num a:hover { background: var(--ink); color: #fff; }
 .pr-num .url { display: inline-block; max-width: 120px; }
 .pr-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.pr-rule { display: inline-block; font-size: 11px; line-height: 1.5; background: var(--soft); border-radius: 7px; padding: 2px 6px; color: #3f3b34; }
-.pr-file { font-weight: 700; font-size: 15px; line-height: 1.35; letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
-.pr-summary { color: #4a463e; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.pr-rule { display: inline-block; font-size: 11.5px; line-height: 1.5; background: var(--soft); border-radius: 7px; padding: 2px 6px; color: #3f3b34; }
+.pr-file { font-weight: 700; font-size: 15.5px; line-height: 1.35; letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
+.pr-summary { color: #4a463e; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 .pr-key { display: inline-block; font-size: 10.5px; line-height: 1.5; color: #8a8579; background: #faf8f3; border: 1px solid #f0ece3; border-radius: 7px; padding: 1px 6px; }
 .loc { color: var(--muted); font-size: 13px; word-break: break-word; }
 .muted { color: #8a8579; }
-.pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.4; background: var(--soft); color: #3f3b34; white-space: nowrap; }
+.pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1.4; background: var(--soft); color: #3f3b34; white-space: nowrap; }
 .pill-green { background: #e2f6ec; color: #0b5e3a; }
 .pill-blue { background: #e9f1ff; color: #17408f; }
 .pill-coral { background: #ffe9e1; color: #8a2a10; }
 .pill-yellow { background: #fff3d1; color: #6b4a00; }
 .pill-stone { background: var(--soft); color: #4a463e; }
+
 .items, .log { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .items li { display: grid; gap: 4px; padding: 13px 15px; border-radius: 16px; background: #faf8f3; border: 1px solid #f0ece3; }
 .items li code { background: #fff; border: 1px solid var(--line); border-radius: 7px; padding: 1px 6px; font-size: 11px; }
@@ -100,6 +138,10 @@ p { margin: 0; }
 .log time { font-family: var(--font-mono); font-size: 11px; color: #fff; background: var(--ink); padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
 .url { word-break: break-all; color: var(--muted); font-size: 12px; }
 footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; display: grid; gap: 4px; }
+.footer-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 6px; font-size: 12.5px; }
+.to-top { position: fixed; right: 18px; bottom: 18px; z-index: 20; display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 50%; background: var(--ink); color: #fff; text-decoration: none; font-size: 18px; line-height: 1; }
+.to-top:hover { background: #fff; color: var(--ink); border: 1px solid var(--ink); }
+.to-top:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 
 @media (max-width: 760px) {
   main { padding: 20px 16px 44px; }
@@ -112,7 +154,8 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
   section { padding: 18px 16px 20px; border-radius: 22px; }
   .pr-list { gap: 12px; }
   .pr { padding: 16px 16px 15px; border-radius: 20px; }
-  .pr-num a { padding: 6px 11px; }
+  .pr-num a { padding: 9px 14px; min-width: 56px; font-size: 13px; }
+  .legend dl div { grid-template-columns: 1fr; gap: 4px; }
   .log li { grid-template-columns: 1fr; gap: 6px; }
   .log time { justify-self: start; }
 }
@@ -121,23 +164,29 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
   .stat-label { font-size: 10px; }
 }
 @media print {
+  html { scroll-behavior: auto; }
   body { background: #fff; }
   main { max-width: none; padding: 0; }
-  .hero-art { display: none; }
-  section, .stat, .items li, .log li { break-inside: avoid; box-shadow: none; }
+  .hero-art, .toc, .pr-tools, .legend summary, .to-top { display: none; }
+  section, .stat, .pr, .items li, .log li { break-inside: avoid; box-shadow: none; }
+  .pr[hidden] { display: flex !important; }
+  .pr-num a { white-space: normal; word-break: break-all; }
+  .pr-num a::after { content: " " attr(href); font-weight: 500; }
 }
 @media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; }
 }
 </style>
 </head>
 <body>
-<main>
+<main id="top">
 <header class="hero">
 <div class="hero-copy">
 <p class="eyebrow">Swirl · morning report</p>
 <h1>Swirl morning report<span class="accent" aria-hidden="true">.</span></h1>
 <p class="sub"><code>shift-2026-12-17T18-38-44-365Z-ad3788ca</code> · Overnight agents that stop your app failing silently.</p>
+<p class="window">17 Dec, 18:38 → 18 Dec, 01:09 UTC</p>
 </div>
 <div class="hero-art" aria-hidden="true"><svg viewBox="0 0 340 236" aria-hidden="true" focusable="false">
 <ellipse cx="174" cy="124" rx="152" ry="98" fill="#f1ede3"/>
@@ -177,195 +226,206 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
 <div class="stat"><span class="stat-label">Restarts</span><strong class="stat-value">0</strong></div>
 </div>
 <p class="meta"><span>Gate rejections: 7</span></p>
-<section class="sec-summary">
-<h2>Summary</h2>
+<nav class="toc" aria-label="Report sections">
+<a href="#summary">Summary</a>
+<a href="#pull-requests">Pull requests <span class="count">31</span></a>
+</nav>
+<section id="summary" class="sec-summary" aria-labelledby="summary-title">
+<h2 id="summary-title">Summary</h2>
 <p class="prose">31 of 31 findings fixed.</p>
 </section>
-<section class="sec-prs">
-<h2>Pull requests</h2>
-<ol class="pr-list">
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/24" rel="noopener noreferrer">#24</a></span><code class="pr-key">AaKEZ_QI8317JwBQXsFW</code></div>
+<section id="pull-requests" class="sec-prs" aria-labelledby="pull-requests-title">
+<h2 id="pull-requests-title">Pull requests</h2>
+<p class="pr-passed"><span class="ok-dot" aria-hidden="true"></span>All 31 PRs passed the Gatekeeper: finding gone · 0 new issues · SonarQube gate OK.</p>
+<div class="pr-tools">
+<div class="chips" role="group" aria-label="Filter pull requests"><button type="button" class="chip" data-filter-strategy="all" aria-pressed="true">All <span>31</span></button><button type="button" class="chip" data-filter-strategy="log-and-continue" aria-pressed="false"><span class="chip-dot pill-green" aria-hidden="true"></span>log-and-continue <span>25</span></button><button type="button" class="chip" data-filter-strategy="await" aria-pressed="false"><span class="chip-dot pill-blue" aria-hidden="true"></span>await <span>5</span></button><button type="button" class="chip" data-filter-strategy="log-and-rethrow" aria-pressed="false"><span class="chip-dot pill-coral" aria-hidden="true"></span>log-and-rethrow <span>1</span></button><button type="button" class="chip" id="pr-retry" aria-pressed="false">Retried only <span>7</span></button></div>
+<label class="sort">Sort <select id="pr-sort"><option value="order">Priority</option><option value="pr">PR number</option><option value="file">File A–Z</option></select></label>
+<span class="shown" id="pr-shown" aria-live="polite">Showing 31 of 31</span>
+</div>
+<details class="legend"><summary>What do the pills mean?</summary><dl><div><dt><span class="pill pill-green">log-and-continue</span></dt><dd>Logs the error and keeps the previous behaviour.</dd></div><div><dt><span class="pill pill-coral">log-and-rethrow</span></dt><dd>Logs the error and rethrows it so callers see it.</dd></div><div><dt><span class="pill pill-blue">await</span></dt><dd>Awaits the promise so rejections surface instead of vanishing.</dd></div><div><dt><span class="pill pill-yellow">2 attempts</span></dt><dd>The gatekeeper rejected an earlier try and sent its feedback back to the agent.</dd></div></dl></details>
+<ol class="pr-list" id="pr-list">
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/model/status_page.js:589" data-pr="24" data-order="0">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/24" target="_blank" rel="noopener noreferrer">#24</a></span><code class="pr-key">AaKEZ_QI8317JwBQXsFW</code></div>
 <span class="pr-file">server/model/status_page.js:589</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log a warning with status page ID and error in getMaintenanceList&#39;s catch block while still returning an empty list.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/25" rel="noopener noreferrer">#25</a></span><code class="pr-key">AaKEZ_TX8317JwBQXsNo</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/better-auth.ts:330" data-pr="25" data-order="1">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/25" target="_blank" rel="noopener noreferrer">#25</a></span><code class="pr-key">AaKEZ_TX8317JwBQXsNo</code></div>
 <span class="pr-file">server/better-auth.ts:330</span>
 <div class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log the swallowed API-key getSession error at debug level in getSessionFromHeaders while still returning null.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/26" rel="noopener noreferrer">#26</a></span><code class="pr-key">AaKEZ_S98317JwBQXsMp</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/database.js:208" data-pr="26" data-order="2">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/26" target="_blank" rel="noopener noreferrer">#26</a></span><code class="pr-key">AaKEZ_S98317JwBQXsMp</code></div>
 <span class="pr-file">server/database.js:208</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">getCurrentGitBranch now logs a warning with the error message before returning the empty-string fallback, keeping existing behaviour.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/27" rel="noopener noreferrer">#27</a></span><code class="pr-key">AaKEZ_Ta8317JwBQXsNq</code></div>
+<li class="pr" data-strategy="await" data-attempts="1" data-file="server/monitor-stats.ts:212" data-pr="27" data-order="3">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/27" target="_blank" rel="noopener noreferrer">#27</a></span><code class="pr-key">AaKEZ_Ta8317JwBQXsNq</code></div>
 <span class="pr-file">server/monitor-stats.ts:212</span>
 <div class="pr-tags"><code class="pr-rule">typescript:S6544</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-blue">await</span></div>
 <p class="pr-summary">Replaced the Promise truthiness check on refreshPromise with an explicit !== null comparison (behaviour unchanged) and added a test showing a failing single-flight refresh rejects for all callers and resets state.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/28" rel="noopener noreferrer">#28</a></span><code class="pr-key">AaKEZ_Sy8317JwBQXsMf</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="2" data-file="server/server.js:1317" data-pr="28" data-order="4">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/28" target="_blank" rel="noopener noreferrer">#28</a></span><code class="pr-key">AaKEZ_Sy8317JwBQXsMf</code></div>
 <span class="pr-file">server/server.js:1317</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">checkApprise catch block now logs a warning and still replies false; the test now drives the real server over socket.io so the new line is covered.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/29" rel="noopener noreferrer">#29</a></span><code class="pr-key">AaKEZ_SO8317JwBQXsKn</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="2" data-file="server/util.ts:806" data-pr="29" data-order="5">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/29" target="_blank" rel="noopener noreferrer">#29</a></span><code class="pr-key">AaKEZ_SO8317JwBQXsKn</code></div>
 <span class="pr-file">server/util.ts:806</span>
 <div class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log a warning with the error in the innermost AbortController-unsupported catch of axiosAbortSignal (branch-free) and cover all paths of the function in tests.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/30" rel="noopener noreferrer">#30</a></span><code class="pr-key">AaKEZ_SO8317JwBQXsKp</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/util.ts:909" data-pr="30" data-order="6">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/30" target="_blank" rel="noopener noreferrer">#30</a></span><code class="pr-key">AaKEZ_SO8317JwBQXsKp</code></div>
 <span class="pr-file">server/util.ts:909</span>
 <div class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">commandExists() now logs the caught error with log.debug before returning false, and a test confirms it logs and still returns false.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/31" rel="noopener noreferrer">#31</a></span><code class="pr-key">AaKEZ_TE8317JwBQXsNE</code></div>
+<li class="pr" data-strategy="log-and-rethrow" data-attempts="1" data-file="server/util/pm2.js:64" data-pr="31" data-order="7">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/31" target="_blank" rel="noopener noreferrer">#31</a></span><code class="pr-key">AaKEZ_TE8317JwBQXsNE</code></div>
 <span class="pr-file">server/util/pm2.js:64</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-coral">log-and-rethrow</span></div>
 <p class="pr-summary">Log the JSON parse error with context in getPM2ProcessList before rejecting, so the underlying cause is no longer lost.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/1" rel="noopener noreferrer">#1</a></span><code class="pr-key">AaKEZ_Qd8317JwBQXsGC</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/model/monitor.js:1359" data-pr="1" data-order="8">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/1" target="_blank" rel="noopener noreferrer">#1</a></span><code class="pr-key">AaKEZ_Qd8317JwBQXsGC</code></div>
 <span class="pr-file">server/model/monitor.js:1359</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log a warning instead of silently swallowing failures when resetting certificate sent_history in Monitor.updateTlsInfo, keeping the continue-on-error behaviour.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/2" rel="noopener noreferrer">#2</a></span><code class="pr-key">AaKEZ_Qd8317JwBQXsGE</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/model/monitor.js:1460" data-pr="2" data-order="9">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/2" target="_blank" rel="noopener noreferrer">#2</a></span><code class="pr-key">AaKEZ_Qd8317JwBQXsGE</code></div>
 <span class="pr-file">server/model/monitor.js:1460</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log the swallowed domain-info error in Monitor.sendDomainInfo via log.debug while keeping the best-effort continue behaviour.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/3" rel="noopener noreferrer">#3</a></span><code class="pr-key">AaKEZ_QL8317JwBQXsFX</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/model/domain_expiry.js:98" data-pr="3" data-order="10">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/3" target="_blank" rel="noopener noreferrer">#3</a></span><code class="pr-key">AaKEZ_QL8317JwBQXsFX</code></div>
 <span class="pr-file">server/model/domain_expiry.js:98</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log a warning with the error message when stored RDAP DNS data fails to load, then fall back to the bundled data as before.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/4" rel="noopener noreferrer">#4</a></span><code class="pr-key">AaKEZ_P58317JwBQXsFD</code></div>
+<li class="pr" data-strategy="await" data-attempts="2" data-file="server/notification-providers/pagerduty.js:14" data-pr="4" data-order="11">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/4" target="_blank" rel="noopener noreferrer">#4</a></span><code class="pr-key">AaKEZ_P58317JwBQXsFD</code></div>
 <span class="pr-file">server/notification-providers/pagerduty.js:14</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S4822</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-blue">await</span></div>
 <p class="pr-summary">Kept the awaited postNotification calls in PagerDuty.send() and extended the test to cover the test-button, DOWN and UP paths so all changed lines are covered.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/5" rel="noopener noreferrer">#5</a></span><code class="pr-key">AaKEZ_O18317JwBQXsDn</code></div>
+<li class="pr" data-strategy="await" data-attempts="1" data-file="server/notification-providers/pagertree.js:14" data-pr="5" data-order="12">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/5" target="_blank" rel="noopener noreferrer">#5</a></span><code class="pr-key">AaKEZ_O18317JwBQXsDn</code></div>
 <span class="pr-file">server/notification-providers/pagertree.js:14</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S4822</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-blue">await</span></div>
 <p class="pr-summary">Added `await` to the three `return this.postNotification(...)` calls in `PagerTree.send` so rejections reach the `catch` and `throwGeneralAxiosError`.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/6" rel="noopener noreferrer">#6</a></span><code class="pr-key">AaKEZ_Pz8317JwBQXsE_</code></div>
+<li class="pr" data-strategy="await" data-attempts="2" data-file="server/notification-providers/splunk.js:14" data-pr="6" data-order="13">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/6" target="_blank" rel="noopener noreferrer">#6</a></span><code class="pr-key">AaKEZ_Pz8317JwBQXsE_</code></div>
 <span class="pr-file">server/notification-providers/splunk.js:14</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S4822</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-blue">await</span></div>
 <p class="pr-summary">Awaited postNotification in Splunk.send so rejections reach throwGeneralAxiosError, with tests now covering all three changed branches.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/7" rel="noopener noreferrer">#7</a></span><code class="pr-key">AaKEZ_P88317JwBQXsFH</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/notification-providers/360messenger.js:154" data-pr="7" data-order="14">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/7" target="_blank" rel="noopener noreferrer">#7</a></span><code class="pr-key">AaKEZ_P88317JwBQXsFH</code></div>
 <span class="pr-file">server/notification-providers/360messenger.js:154</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log a warning when 360messenger template parsing fails while still falling back to the original message.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/8" rel="noopener noreferrer">#8</a></span><code class="pr-key">AaKEZ_Pi8317JwBQXsEp</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/notification-providers/discord.js:33" data-pr="8" data-order="15">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/8" target="_blank" rel="noopener noreferrer">#8</a></span><code class="pr-key">AaKEZ_Pi8317JwBQXsEp</code></div>
 <span class="pr-file">server/notification-providers/discord.js:33</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log a warning when the Discord webhook avatar lookup fails while keeping the assume-avatar fallback and still sending the message.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/9" rel="noopener noreferrer">#9</a></span><code class="pr-key">AaKEZ_Oy8317JwBQXsDh</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/notification-providers/fluxer.js:24" data-pr="9" data-order="16">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/9" target="_blank" rel="noopener noreferrer">#9</a></span><code class="pr-key">AaKEZ_Oy8317JwBQXsDh</code></div>
 <span class="pr-file">server/notification-providers/fluxer.js:24</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log a warning via log.warn when the Fluxer webhook avatar check fails, keeping the assume-avatar fallback.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/10" rel="noopener noreferrer">#10</a></span><code class="pr-key">AaKEZ_Pv8317JwBQXsE7</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/notification-providers/nostr.js:48" data-pr="10" data-order="17">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/10" target="_blank" rel="noopener noreferrer">#10</a></span><code class="pr-key">AaKEZ_Pv8317JwBQXsE7</code></div>
 <span class="pr-file">server/notification-providers/nostr.js:48</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log the initial relay publish failure via log.debug before attempting auth, keeping the existing continue behaviour.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/11" rel="noopener noreferrer">#11</a></span><code class="pr-key">AaKEZ_Qz8317JwBQXsG3</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/monitor-types/globalping.js:478" data-pr="11" data-order="18">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/11" target="_blank" rel="noopener noreferrer">#11</a></span><code class="pr-key">AaKEZ_Qz8317JwBQXsG3</code></div>
 <span class="pr-file">server/monitor-types/globalping.js:478</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">The empty catch in handleTLSInfo now logs a warning with the monitor id and error message, and continues storing the new TLS info as before.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/12" rel="noopener noreferrer">#12</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJP</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/uptime-kuma-server.ts:204" data-pr="12" data-order="19">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/12" target="_blank" rel="noopener noreferrer">#12</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJP</code></div>
 <span class="pr-file">server/uptime-kuma-server.ts:204</span>
 <div class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Include the caught URL parse error message in the existing log.error for invalid WebSocket origins, keeping the rejection behaviour unchanged.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/13" rel="noopener noreferrer">#13</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJQ</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="2" data-file="server/uptime-kuma-server.ts:234" data-pr="13" data-order="20">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/13" target="_blank" rel="noopener noreferrer">#13</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJQ</code></div>
 <span class="pr-file">server/uptime-kuma-server.ts:234</span>
 <div class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">The screenshots auth middleware logs a warning with the error text via String(e) before returning 401, with no extra branch left uncovered.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/14" rel="noopener noreferrer">#14</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJS</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/uptime-kuma-server.ts:479" data-pr="14" data-order="21">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/14" target="_blank" rel="noopener noreferrer">#14</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJS</code></div>
 <span class="pr-file">server/uptime-kuma-server.ts:479</span>
 <div class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Included the caught error message in the existing debug log in getTimezone&#39;s guess-failure catch block, keeping the UTC fallback.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/15" rel="noopener noreferrer">#15</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJU</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="2" data-file="server/uptime-kuma-server.ts:554" data-pr="15" data-order="22">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/15" target="_blank" rel="noopener noreferrer">#15</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJU</code></div>
 <span class="pr-file">server/uptime-kuma-server.ts:554</span>
 <div class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log the nscd start failure via log.warn with e.message and no untested ternary branch, while still continuing.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/16" rel="noopener noreferrer">#16</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJV</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/uptime-kuma-server.ts:569" data-pr="16" data-order="23">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/16" target="_blank" rel="noopener noreferrer">#16</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJV</code></div>
 <span class="pr-file">server/uptime-kuma-server.ts:569</span>
 <div class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">stopNSCDServices() still continues when `sudo service nscd stop` fails, but now logs a warning that includes the error message instead of a bare info line.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/17" rel="noopener noreferrer">#17</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJW</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/uptime-kuma-server.ts:596" data-pr="17" data-order="24">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/17" target="_blank" rel="noopener noreferrer">#17</a></span><code class="pr-key">AaKEZ_Rt8317JwBQXsJW</code></div>
 <span class="pr-file">server/uptime-kuma-server.ts:596</span>
 <div class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log a warning with socket id and error message when disconnecting a client socket fails, while continuing to the remaining sockets.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/18" rel="noopener noreferrer">#18</a></span><code class="pr-key">AaKEZ_Rx8317JwBQXsJj</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/socket-handlers/general-socket-handler.js:143" data-pr="18" data-order="25">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/18" target="_blank" rel="noopener noreferrer">#18</a></span><code class="pr-key">AaKEZ_Rx8317JwBQXsJj</code></div>
 <span class="pr-file">server/socket-handlers/general-socket-handler.js:143</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log a warning with the error message in getPushExample&#39;s previously empty catch while still replying &#39;Not found&#39;.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/19" rel="noopener noreferrer">#19</a></span><code class="pr-key">AaKEZ_RV8317JwBQXsIL</code></div>
+<li class="pr" data-strategy="await" data-attempts="1" data-file="server/modules/ping/lib/ping-promise.js:102" data-pr="19" data-order="26">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/19" target="_blank" rel="noopener noreferrer">#19</a></span><code class="pr-key">AaKEZ_RV8317JwBQXsIL</code></div>
 <span class="pr-file">server/modules/ping/lib/ping-promise.js:102</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S4822</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-blue">await</span></div>
 <p class="pr-summary">Made probe() async and awaited _probe so synchronous throws and async rejections both surface as rejected promises, replacing the un-awaited promise inside try/catch.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/20" rel="noopener noreferrer">#20</a></span><code class="pr-key">AaKEZ_OI8317JwBQXsDV</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/check-version.js:43" data-pr="20" data-order="27">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/20" target="_blank" rel="noopener noreferrer">#20</a></span><code class="pr-key">AaKEZ_OI8317JwBQXsDV</code></div>
 <span class="pr-file">server/check-version.js:43</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">The update checker&#39;s catch block now logs the error message with log.warn instead of swallowing it, and still continues as before.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/21" rel="noopener noreferrer">#21</a></span><code class="pr-key">AaKEZ_Rl8317JwBQXsI6</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/modules/prometheus-api-metrics/express-middleware.js:23" data-pr="21" data-order="28">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/21" target="_blank" rel="noopener noreferrer">#21</a></span><code class="pr-key">AaKEZ_Rl8317JwBQXsI6</code></div>
 <span class="pr-file">server/modules/prometheus-api-metrics/express-middleware.js:23</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S108</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Log a warning when getConnections errors in the Prometheus express middleware instead of leaving the block empty, keeping the existing continue behaviour.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/22" rel="noopener noreferrer">#22</a></span><code class="pr-key">AaKEZ_Sp8317JwBQXsL0</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="1" data-file="server/settings.js:58" data-pr="22" data-order="29">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/22" target="_blank" rel="noopener noreferrer">#22</a></span><code class="pr-key">AaKEZ_Sp8317JwBQXsL0</code></div>
 <span class="pr-file">server/settings.js:58</span>
 <div class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Settings.get now logs a debug message with the key and parse error when a setting value is not valid JSON, still returning the raw value.</p>
 </li>
-<li class="pr">
-<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/23" rel="noopener noreferrer">#23</a></span><code class="pr-key">AaKEZ_SO8317JwBQXsKm</code></div>
+<li class="pr" data-strategy="log-and-continue" data-attempts="2" data-file="server/util.ts:799" data-pr="23" data-order="30">
+<div class="pr-head"><span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/23" target="_blank" rel="noopener noreferrer">#23</a></span><code class="pr-key">AaKEZ_SO8317JwBQXsKm</code></div>
 <span class="pr-file">server/util.ts:799</span>
 <div class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-green">log-and-continue</span></div>
 <p class="pr-summary">Added tests covering the non-Error branch and the null-return path so every changed line and branch of the log-and-continue fix in axiosAbortSignal is exercised.</p>
@@ -373,9 +433,52 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
 </ol>
 </section>
 <footer>
+<p class="footer-links"><a href="https://github.com/Anurag-S1ngh/uptime-kuma" target="_blank" rel="noopener noreferrer">Anurag-S1ngh/uptime-kuma on GitHub</a> <a href="https://sonarcloud.io/project/overview?id=Anurag-S1ngh_uptime-kuma" target="_blank" rel="noopener noreferrer">SonarQube project</a></p>
 <p>All numbers from the shift ledger; only the summary prose is model-written.</p>
 <p>Generated 2026-12-18T01:08:45.171Z</p>
 </footer>
 </main>
+<a class="to-top" href="#top" aria-label="Back to top" title="Back to top">↑</a>
+<script>
+(function () {
+  var list = document.getElementById("pr-list");
+  if (!list) return;
+  var cards = Array.prototype.slice.call(list.querySelectorAll("li.pr"));
+  var chips = Array.prototype.slice.call(document.querySelectorAll("[data-filter-strategy]"));
+  var retry = document.getElementById("pr-retry");
+  var sort = document.getElementById("pr-sort");
+  var shown = document.getElementById("pr-shown");
+  var state = { strategy: "all", retry: false };
+  function apply() {
+    var visible = 0;
+    cards.forEach(function (card) {
+      var ok = (state.strategy === "all" || card.getAttribute("data-strategy") === state.strategy) &&
+        (!state.retry || Number(card.getAttribute("data-attempts")) > 1);
+      if (ok) { card.removeAttribute("hidden"); visible += 1; } else { card.setAttribute("hidden", ""); }
+    });
+    if (shown) shown.textContent = "Showing " + visible + " of " + cards.length;
+  }
+  chips.forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      state.strategy = chip.getAttribute("data-filter-strategy");
+      chips.forEach(function (other) { other.setAttribute("aria-pressed", other === chip ? "true" : "false"); });
+      apply();
+    });
+  });
+  if (retry) retry.addEventListener("click", function () {
+    state.retry = !state.retry;
+    retry.setAttribute("aria-pressed", state.retry ? "true" : "false");
+    apply();
+  });
+  if (sort) sort.addEventListener("change", function () {
+    var mode = sort.value;
+    cards.slice().sort(function (a, b) {
+      if (mode === "file") return a.getAttribute("data-file").localeCompare(b.getAttribute("data-file"));
+      if (mode === "pr") return Number(a.getAttribute("data-pr")) - Number(b.getAttribute("data-pr"));
+      return Number(a.getAttribute("data-order")) - Number(b.getAttribute("data-order"));
+    }).forEach(function (card) { list.appendChild(card); });
+  });
+})();
+</script>
 </body>
 </html>

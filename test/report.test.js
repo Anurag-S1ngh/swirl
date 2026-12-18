@@ -201,8 +201,10 @@ test("escapeHtml escapes & < > \" ' and HTML never contains raw script from inpu
     now: NOW
   });
 
-  assert.equal(html.includes("<script"), false);
   assert.equal(html.includes("<img"), false);
+  // The only script is the report's own inline filter; injected payloads stay escaped text.
+  assert.equal((html.match(/<script/g) || []).length, 1);
+  for (const bad of ["<script>alert", "<script>steal", "<script>resume", "<script>scary"]) assert.equal(html.includes(bad), false);
   assert.ok(html.includes("&lt;script&gt;alert(&quot;pwn&quot;)&lt;/script&gt; &amp; &#39;boom&#39;"));
   assert.ok(html.includes("&lt;script&gt;steal()&lt;/script&gt;"));
   assert.ok(html.includes("&quot;quoted&quot; &amp; &lt;b&gt;bold&lt;/b&gt;"));
@@ -230,7 +232,7 @@ test("only https URLs become links; other URLs render as plain text", () => {
 
   // A genuine https URL is linked, escaped, and labelled with its PR number.
   const ok = build();
-  assert.ok(ok.html.includes('<a href="https://github.com/acme/uptime-kuma/pull/12" rel="noopener noreferrer">#12</a>'));
+  assert.ok(ok.html.includes('<a href="https://github.com/acme/uptime-kuma/pull/12" target="_blank" rel="noopener noreferrer">#12</a>'));
   assert.ok(ok.markdown.includes("- [`server/auth/login.js:10`](https://github.com/acme/uptime-kuma/pull/12) — `javascript:S2486` · 1 attempt · strategy: minimal — Logs the error and rethrows"));
 });
 
@@ -253,7 +255,7 @@ test("prose text and prose.scariest are inserted verbatim in markdown and escape
   assert.ok(markdown.includes(`## Scariest find\n\n${scariest}\n`));
   assert.ok(html.includes(`<p class="prose">Two fixes landed cleanly; &lt;b&gt;one&lt;/b&gt; finding needs a human decision on retries.</p>`));
   assert.ok(html.includes(`<p class="scariest">A swallowed error was silently dropping signups &amp; &lt;script&gt;x&lt;/script&gt;.</p>`));
-  assert.equal(html.includes("<script>"), false);
+  assert.equal(html.includes("<script>x</script>"), false);
 
   // A plain string is accepted as the summary too.
   const asString = build({ prose: "Just a paragraph." });
@@ -327,15 +329,16 @@ test("HTML is a single self-contained light page with inline styles, stat cards 
   assert.ok(html.startsWith("<!doctype html>"));
   assert.ok(html.includes("<style>"));
   assert.ok(html.includes("max-width: 860px"));
-  assert.equal(html.includes("<script"), false);
+  assert.equal((html.match(/<script/g) || []).length, 1);
+  assert.equal(html.includes("<script src"), false);
   assert.equal(html.includes("<link"), false);
   assert.equal(html.includes(" src="), false);
   assert.equal(html.includes("@import"), false);
   assert.equal(html.includes("url("), false);
   assert.ok(html.includes('<div class="stats">'));
   assert.ok(html.includes('<div class="stat">'));
-  assert.ok(html.includes('<ol class="pr-list">'));
-  assert.equal(html.match(/<li class="pr">/g).length, 2);
+  assert.ok(html.includes('<ol class="pr-list" id="pr-list">'));
+  assert.equal((html.match(/<li class="pr" data-strategy=/g) || []).length, 2);
   assert.ok(html.includes('<p class="pr-summary">Logs the error and rethrows</p>'));
   assert.ok(html.includes('<span class="pr-file">server/auth/login.js:10</span>'));
   assert.ok(html.includes("1 attempt"));
@@ -356,4 +359,34 @@ test("formatDuration formats hours and minutes", () => {
   assert.equal(formatDuration(-10), "0m");
   assert.equal(formatDuration(undefined), "0m");
   assert.equal(formatDuration(Number.NaN), "0m");
+});
+
+test("report adds section nav, PR filter controls, legend and run window", () => {
+  const { html } = build();
+  assert.ok(html.includes('<nav class="toc" aria-label="Report sections">'));
+  assert.ok(html.includes('href="#pull-requests"'));
+  assert.ok(html.includes('id="pr-list"'));
+  assert.ok(html.includes('data-filter-strategy="minimal"'));
+  assert.ok(html.includes('data-filter-strategy="guard"'));
+  assert.ok(html.includes('id="pr-retry"'));
+  assert.ok(html.includes('id="pr-sort"'));
+  assert.ok(html.includes('<details class="legend">'));
+  assert.ok(html.includes("All 2 PRs passed the Gatekeeper"));
+  assert.ok(html.includes("2 attempts"));
+  assert.ok(html.includes("16 Dec, 22:00 → 17 Dec, 04:12 UTC"));
+  assert.ok(html.includes('href="https://github.com/acme/uptime-kuma"'));
+  const withScary = build({ prose: { text: "ok", scariest: "the scary one" } }).html;
+  assert.ok(withScary.includes('id="scariest-find"'));
+  assert.ok(withScary.includes('href="#scariest-find"'));
+
+  // No PR tools at all when there are no PRs.
+  const none = buildReport({
+    project,
+    ledger: makeLedger({ queue: queue.slice(0, 1), findings: { f1: { status: "ranked" } } }),
+    events: [],
+    now: NOW
+  });
+  assert.equal(none.html.includes('id="pr-list"'), false);
+  assert.equal(none.html.includes('id="pr-retry"'), false);
+  assert.equal(none.html.includes('class="pr-passed"'), false);
 });
