@@ -89,7 +89,9 @@ test("facts: counts and lists come from the ledger in queue order", () => {
     url: "https://github.com/acme/uptime-kuma/pull/12",
     attempts: 1,
     strategy: "minimal",
-    summary: "Logs the error and rethrows"
+    summary: "Logs the error and rethrows",
+    costUsd: 0.4,
+    checks: ""
   });
   assert.equal(facts.prs[1].attempts, 2);
   assert.deepEqual(facts.skipped, [{ key: "f3", file: "server/database.js", line: 30, reason: "Needs a product decision on retry semantics" }]);
@@ -340,7 +342,7 @@ test("HTML is a single self-contained light page with inline styles, stat cards 
   assert.ok(html.includes('<ol class="pr-list" id="pr-list">'));
   assert.equal((html.match(/<li class="pr" data-strategy=/g) || []).length, 2);
   assert.ok(html.includes('<p class="pr-summary">Logs the error and rethrows</p>'));
-  assert.ok(html.includes('<span class="pr-file">server/auth/login.js:10</span>'));
+  assert.ok(html.includes('<a class="pr-file" href="https://github.com/acme/uptime-kuma/pull/12" target="_blank" rel="noopener noreferrer">server/auth/login.js:10</a>'));
   assert.ok(html.includes("1 attempt"));
   assert.ok(html.includes("2 attempts"));
   assert.ok(html.includes("<p>All numbers from the shift ledger; only the summary prose is model-written.</p>"));
@@ -380,6 +382,21 @@ test("report adds section nav, PR filter controls, legend and run window", () =>
   assert.ok(html.includes("2 attempts"));
   assert.ok(html.includes("16 Dec, 22:00 → 17 Dec, 04:12 UTC"));
   assert.ok(html.includes('href="https://github.com/acme/uptime-kuma"'));
+  assert.ok(html.includes('class="recap"'));
+  assert.ok(html.includes("2 files touched"));
+  assert.ok(html.includes("1 first-try · 1 retried"));
+  assert.ok(html.includes("$0.61 per finding"));
+  assert.ok(html.includes('class="attention"'));
+  assert.ok(html.includes('href="#sec-reverted"'));
+  assert.ok(html.includes('id="pr-search"'));
+  assert.ok(html.includes('id="pr-empty"'));
+  assert.ok(html.includes('id="pr-clear"'));
+  assert.ok(html.includes('data-copy="f1"'));
+  assert.ok(html.includes("Copy finding key f1"));
+  assert.ok(html.includes('data-start="2026-12-16T22:00:00.000Z"'));
+  assert.ok(html.includes("gate rejection"));
+  assert.ok(html.includes('<span class="pr-cost">$0.40</span>'));
+
   const withScary = build({ prose: { text: "ok", scariest: "the scary one" } }).html;
   assert.ok(withScary.includes('id="scariest-find"'));
   assert.ok(withScary.includes('href="#scariest-find"'));

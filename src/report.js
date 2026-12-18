@@ -39,17 +39,32 @@ function location(item) {
 
 const findingBase = (item) => ({ key: item.key, file: item.file ?? "", line: item.line ?? null });
 
+function prChecks(fd) {
+  const pins = Number(fd?.pinCases);
+  if (Number.isFinite(pins) && pins > 0) return `${pins} pin case${pins === 1 ? "" : "s"}`;
+  const own = Array.isArray(fd?.tests?.own) ? fd.tests.own[0] : null;
+  const newTests = Number(own?.tests);
+  const related = Array.isArray(fd?.tests?.related) ? fd.tests.related.length : 0;
+  const parts = [];
+  if (Number.isFinite(newTests) && newTests > 0) parts.push(`${newTests} new test${newTests === 1 ? "" : "s"}`);
+  if (related > 0) parts.push(`${related} related file${related === 1 ? "" : "s"}`);
+  return parts.join(" · ");
+}
+
 function prEntry(item, fd) {
   let url = "";
   if (typeof fd.pr?.url === "string") url = fd.pr.url;
   const attempts = Number.isFinite(fd.attempts) ? fd.attempts : 0;
+  const cost = typeof fd.costUsd === "number" && Number.isFinite(fd.costUsd) ? round2(fd.costUsd) : null;
   return {
     ...findingBase(item),
     rule: item.rule ?? "",
     url,
     attempts,
     strategy: fd.strategy ?? "",
-    summary: fd.summary ?? ""
+    summary: fd.summary ?? "",
+    costUsd: cost,
+    checks: prChecks(fd)
   };
 }
 
@@ -354,12 +369,19 @@ function prItem(pr, index) {
   const count = Number(pr.attempts);
   const attemptTone = count > 1 ? "pill-yellow" : "pill-stone";
   const attempts = `${esc(pr.attempts)} attempt${count === 1 ? "" : "s"}`;
-  return `<li class="pr" data-strategy="${esc(strategy)}" data-attempts="${esc(pr.attempts)}" data-file="${esc(loc)}" data-pr="${esc(prNumber(pr.url))}" data-order="${index}">
-<div class="pr-head"><span class="pr-num">${prLink(pr.url)}</span><code class="pr-key">${esc(pr.key)}</code></div>
-<span class="pr-file">${esc(loc)}</span>
-<div class="pr-tags"><code class="pr-rule">${esc(pr.rule || "—")}</code><span class="pill ${attemptTone}">${attempts}</span><span class="pill ${strategyTone}">${esc(strategy)}</span></div>
+  const cleanUrl = typeof pr.url === "string" ? pr.url.trim() : "";
+  const fileHtml = isHttps(cleanUrl)
+    ? `<a class="pr-file" href="${esc(cleanUrl)}" target="_blank" rel="noopener noreferrer">${esc(loc)}</a>`
+    : `<span class="pr-file">${esc(loc)}</span>`;
+  const costHtml = pr.costUsd != null ? `<span class="pr-cost">$${pr.costUsd.toFixed(2)}</span>` : "";
+  const checksHtml = pr.checks ? `<p class="pr-checks">${esc(pr.checks)}</p>` : "";
+  const haystack = `${loc} ${pr.key} ${pr.rule || ""} ${strategy} ${pr.summary || ""} ${prNumber(pr.url)}`.toLowerCase();
+  return `<li class="pr" data-strategy="${esc(strategy)}" data-attempts="${esc(pr.attempts)}" data-file="${esc(loc)}" data-pr="${esc(prNumber(pr.url))}" data-order="${index}" data-search="${esc(haystack)}">
+<div class="pr-head"><span class="pr-num">${prLink(pr.url)}</span><button type="button" class="pr-key" data-copy="${esc(pr.key)}" data-label="${esc(pr.key)}" title="Copy finding key" aria-label="Copy finding key ${esc(pr.key)}">${esc(pr.key)}</button></div>
+${fileHtml}
+<div class="pr-tags"><code class="pr-rule">${esc(pr.rule || "—")}</code><span class="pill ${attemptTone}">${attempts}</span><span class="pill ${strategyTone}">${esc(strategy)}</span>${costHtml}</div>
 <p class="pr-summary">${esc(pr.summary || "—")}</p>
-</li>`;
+${checksHtml}</li>`;
 }
 
 function strategyCounts(prs) {
@@ -384,14 +406,14 @@ function prTools(prs) {
   const sortOptions = sorts.map(([value, label], i) => `<li class="picker-opt" role="option" id="pr-sort-opt-${value}" data-sort="${value}" aria-selected="${i === 0 ? "true" : "false"}"><span>${label}</span></li>`).join("");
   const sortPicker = `<div class="sort"><span class="sort-label" id="pr-sort-label">Sort</span><div class="picker"><button type="button" class="picker-btn" id="pr-sort-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="pr-sort-label pr-sort-btn"><span id="pr-sort-btn-text">Priority</span><svg class="picker-chev" viewBox="0 0 12 8" aria-hidden="true" focusable="false"><path d="M1 1.5 6 6.5 11 1.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><ul class="picker-menu" id="pr-sort-menu" role="listbox" aria-labelledby="pr-sort-label" hidden>${sortOptions}</ul></div></div>`;
   return `<div class="pr-tools">
+<div class="pr-tools-row"><input type="search" class="pr-search" id="pr-search" placeholder="Search file, rule, key or summary" aria-label="Search pull requests" autocomplete="off" spellcheck="false">${sortPicker}<span class="shown" id="pr-shown" aria-live="polite">Showing ${prs.length} of ${prs.length}</span></div>
 <div class="chips" role="group" aria-label="Filter pull requests">${chips.join("")}</div>
-${sortPicker}
-<span class="shown" id="pr-shown" aria-live="polite">Showing ${prs.length} of ${prs.length}</span>
 </div>`;
 }
 
-function prLegend(prs) {
+function prLegend(facts) {
   const esc = escapeHtml;
+  const prs = facts.prs;
   const present = new Set(strategyCounts(prs).map(([name]) => name));
   const rows = [];
   for (const [name, text] of Object.entries(STRATEGY_LEGEND)) {
@@ -403,6 +425,7 @@ function prLegend(prs) {
     rows.push(`<div><dt><span class="pill ${STRATEGY_TONES[name] ?? "pill-stone"}">${esc(name)}</span></dt><dd>Strategy reported by the agent.</dd></div>`);
   }
   rows.push(`<div><dt><span class="pill pill-yellow">2 attempts</span></dt><dd>The gatekeeper rejected an earlier try and sent its feedback back to the agent.</dd></div>`);
+  if (facts.gateRejections > 0) rows.push(`<div><dt><span class="pill pill-coral">${facts.gateRejections} gate rejection${facts.gateRejections === 1 ? "" : "s"}</span></dt><dd>A gate check rejected an attempt (tests or SonarQube); the agent got the reason and retried.</dd></div>`);
   return `<details class="legend"><summary>What do the pills mean?</summary><dl>${rows.join("")}</dl></details>`;
 }
 
@@ -415,8 +438,9 @@ function prSection(facts) {
   const prWord = n === 1 ? "PR" : "PRs";
   return `<p class="pr-passed"><span class="ok-dot" aria-hidden="true"></span>All ${n} ${prWord} passed the Gatekeeper: finding gone · 0 new issues · SonarQube gate OK.</p>
 ${prTools(facts.prs)}
-${prLegend(facts.prs)}
-${prList(facts.prs)}`;
+${prLegend(facts)}
+${prList(facts.prs)}
+<p class="pr-empty" id="pr-empty" hidden>No PRs match these filters. <button type="button" class="chip" id="pr-clear">Clear filters</button></p>`;
 }
 
 function itemLocHtml(loc) {
@@ -501,13 +525,17 @@ h1 .accent { color: var(--coral); }
 
 .meta { margin: 0 0 18px; display: flex; flex-wrap: wrap; gap: 8px; font-size: 12.5px; }
 .meta span { display: inline-flex; align-items: center; padding: 6px 13px; border-radius: 999px; background: #fff; border: 1px solid var(--line); color: #555149; font-weight: 600; }
+.meta span[title] { cursor: help; }
 
-.toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 22px; }
-.toc a { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 999px; background: #fff; border: 1px solid var(--line); color: #3f3b34; text-decoration: none; font-size: 12.5px; font-weight: 600; transition: border-color .15s ease; }
+.toc { position: sticky; top: 8px; z-index: 15; display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 8px; margin: 0 -6px 20px; padding: 8px 6px; border-radius: 999px; background: rgba(247, 245, 239, .9); backdrop-filter: blur(8px); scrollbar-width: none; }
+.toc::-webkit-scrollbar { display: none; }
+.toc a { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 999px; background: #fff; border: 1px solid var(--line); color: #3f3b34; text-decoration: none; font-size: 12.5px; font-weight: 600; transition: border-color .15s ease, background-color .15s ease, color .15s ease; }
 .toc a:hover { border-color: var(--ink); }
+.toc a[aria-current="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.toc a[aria-current="true"] .count { background: rgba(255, 255, 255, .2); color: #fff; }
 .toc .count { background: var(--soft); border-radius: 999px; padding: 0 7px; font-size: 11px; color: #555149; font-variant-numeric: tabular-nums; }
 
-section { background: var(--card); border: 1px solid var(--line); border-radius: 28px; padding: 26px 28px 28px; margin: 0 0 18px; scroll-margin-top: 20px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 28px; padding: 26px 28px 28px; margin: 0 0 18px; scroll-margin-top: 76px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
 h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 18px; font-family: var(--font-display); font-size: 12.5px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: #6b665d; }
 h2::before { content: ""; width: 9px; height: 9px; border-radius: 3px; background: #cfc9bc; flex: none; }
 .sec-summary h2::before { background: var(--yellow); }
@@ -520,12 +548,22 @@ h2::before { content: ""; width: 9px; height: 9px; border-radius: 3px; backgroun
 p { margin: 0; }
 .prose { font-family: var(--font-display); font-size: clamp(19px, 2.4vw, 24px); line-height: 1.35; font-weight: 700; letter-spacing: -.015em; color: var(--ink); white-space: pre-line; }
 .scariest { border-left: 4px solid var(--coral); border-radius: 4px 14px 14px 4px; background: #fff4ee; padding: 12px 16px; font-weight: 550; font-size: 15px; line-height: 1.55; }
+.recap { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; }
+.recap span { padding: 5px 12px; border-radius: 999px; background: var(--soft); color: #4a463e; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.attention { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; font-size: 12.5px; }
+.attention-label { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8a2a10; margin-right: 2px; }
+.attention a { display: inline-flex; padding: 5px 12px; border-radius: 999px; background: #ffe9e1; border: 1px solid #f8d5c6; color: #8a2a10; font-weight: 600; text-decoration: none; }
+.attention a:hover { border-color: #8a2a10; }
 
 .sec-prs { background: transparent; border: 0; box-shadow: none; padding: 0; }
 .sec-prs h2 { margin: 0 0 16px 6px; }
 .pr-passed { display: flex; align-items: flex-start; gap: 9px; margin: 0 0 16px; color: #3f3b34; font-size: 13px; font-weight: 600; line-height: 1.5; }
 .ok-dot { flex: none; width: 9px; height: 9px; margin-top: 5px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px #d9f3e5; }
-.pr-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 14px; }
+.pr-tools { display: grid; gap: 10px; margin: 0 0 16px; }
+.pr-tools-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.pr-search { flex: 1 1 210px; max-width: 320px; min-width: 0; font: inherit; font-size: 12.5px; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px; }
+.pr-search::placeholder { color: #777164; }
+.pr-search:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { appearance: none; display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: #3f3b34; font: inherit; font-size: 12px; font-weight: 600; line-height: 1.4; cursor: pointer; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
 .chip:hover { border-color: #b9b2a4; }
@@ -572,9 +610,17 @@ p { margin: 0; }
 .pr-num .url { display: inline-block; max-width: 120px; }
 .pr-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .pr-rule { display: inline-block; font-size: 11.5px; line-height: 1.5; background: var(--soft); border-radius: 7px; padding: 2px 6px; color: #3f3b34; }
-.pr-file { font-weight: 700; font-size: 15.5px; line-height: 1.35; letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
+.pr-file { font-weight: 700; font-size: 15.5px; line-height: 1.35; letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; text-decoration: none; }
+a.pr-file:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
 .pr-summary { color: #4a463e; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
-.pr-key { display: inline-block; font-family: var(--font-body); font-size: 11px; line-height: 1.5; color: #8a8579; background: #faf8f3; border: 1px solid #f0ece3; border-radius: 7px; padding: 1px 6px; }
+.pr-cost { font-size: 11.5px; font-weight: 600; color: #777164; font-variant-numeric: tabular-nums; }
+.pr-checks { color: #777164; font-size: 12px; font-weight: 500; }
+.pr-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; padding: 18px 20px; border: 1px dashed #cfc9bc; border-radius: 18px; background: #faf8f3; color: #555149; font-size: 13.5px; font-weight: 600; }
+.pr-empty[hidden] { display: none; }
+.pr-key { appearance: none; display: inline-block; font-family: var(--font-body); font-size: 11px; line-height: 1.5; color: #8a8579; background: #faf8f3; border: 1px solid #f0ece3; border-radius: 7px; padding: 1px 6px; cursor: pointer; transition: border-color .15s ease, background-color .15s ease, color .15s ease; }
+.pr-key:hover { border-color: #cfc9bc; color: #555149; }
+.pr-key[data-copied="1"] { background: #e2f6ec; border-color: #bfe6d1; color: #0b5e3a; }
+.pr-key:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 .loc { color: var(--muted); font-size: 13px; word-break: break-word; }
 .muted { color: #8a8579; }
 .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1.4; background: var(--soft); color: #3f3b34; white-space: nowrap; }
@@ -608,6 +654,10 @@ footer { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line);
   .pr-list { gap: 14px; }
   .pr { padding: 18px 18px 17px; border-radius: 20px; }
   .pr-num a { padding: 9px 14px; min-width: 56px; font-size: 13px; }
+  .chip, .picker-btn { min-height: 40px; padding: 8px 13px; }
+  .toc a { min-height: 40px; }
+  .pr-search { min-height: 40px; }
+  .picker-opt { min-height: 40px; align-items: center; }
   .legend dl div { grid-template-columns: 1fr; gap: 4px; }
   .log li { grid-template-columns: 1fr; gap: 6px; }
   .log time { justify-self: start; }
@@ -648,22 +698,49 @@ function statCards(facts, unit) {
 
 function metaHtml(facts) {
   const meta = [];
-  if (facts.stoppedReason) meta.push(`Stopped: ${facts.stoppedReason}`);
-  if (facts.backoffMinutes > 0) meta.push(`Rate-limit backoff: ${facts.backoffMinutes}m`);
-  if (facts.gateRejections > 0) meta.push(`Gate rejections: ${facts.gateRejections}`);
+  if (facts.stoppedReason) meta.push([`Stopped: ${facts.stoppedReason}`, "Why the shift stopped before its time limit."]);
+  if (facts.backoffMinutes > 0) meta.push([`Rate-limit backoff: ${facts.backoffMinutes}m`, "Minutes spent waiting out model rate limits."]);
+  if (facts.gateRejections > 0) meta.push([`Gate rejections: ${facts.gateRejections}`, "Attempts the gatekeeper rejected (tests or SonarQube checks); the agent got the feedback and retried."]);
   if (!meta.length) return "";
-  const spans = meta.map((m) => `<span>${escapeHtml(m)}</span>`).join("");
+  const spans = meta.map(([text, title]) => `<span title="${escapeHtml(title)}">${escapeHtml(text)}</span>`).join("");
   return `<p class="meta">${spans}</p>\n`;
 }
 
-function reportSections({ facts, summary, scariest }) {
+function recapHtml(facts, unit) {
+  const prs = facts.prs;
+  if (!prs.length) return "";
+  const files = new Set(prs.map((pr) => pr.file).filter(Boolean)).size;
+  const retried = prs.filter((pr) => Number(pr.attempts) > 1).length;
+  const firstTry = prs.length - retried;
+  const per = facts.costUsd / Math.max(1, prs.length);
+  const chips = [];
+  if (files) chips.push(`${files} file${files === 1 ? "" : "s"} touched`);
+  chips.push(`${firstTry} first-try · ${retried} retried`);
+  chips.push(`$${per.toFixed(2)} per ${unit}`);
+  const spans = chips.map((c) => `<span>${escapeHtml(c)}</span>`);
+  return `<p class="recap">${spans.join("")}</p>`;
+}
+
+function attentionHtml(facts) {
+  const entries = [
+    ["skipped", facts.skipped.length, facts.skipped.length === 1 ? "1 needs a human" : `${facts.skipped.length} need a human`],
+    ["failed", facts.failed.length, `${facts.failed.length} failed`],
+    ["reverted", facts.reverted.length, `${facts.reverted.length} reverted`],
+    ["unfinished", facts.unfinished.length, `${facts.unfinished.length} unfinished`]
+  ].filter(([, n]) => n > 0);
+  if (!entries.length) return "";
+  const links = entries.map(([key, , label]) => `<a href="#sec-${key}">${label}</a>`).join("");
+  return `<p class="attention"><span class="attention-label">Needs attention</span>${links}</p>\n`;
+}
+
+function reportSections({ facts, summary, scariest, unit }) {
   const esc = escapeHtml;
-  const sections = [{ id: "summary", title: "Summary", cls: "sec-summary", body: `<p class="prose">${esc(summary)}</p>` }];
+  const sections = [{ id: "summary", title: "Summary", cls: "sec-summary", body: `<p class="prose">${esc(summary)}</p>${recapHtml(facts, unit)}` }];
   if (scariest) sections.push({ id: "scariest-find", title: "Scariest find", cls: "sec-scariest", body: `<p class="scariest">${esc(scariest)}</p>` });
-  if (facts.prs.length) sections.push({ id: "pull-requests", title: "Pull requests", cls: "sec-prs", body: prSection(facts), count: facts.prs.length });
   for (const [title, key] of LIST_SECTIONS) {
     if (facts[key].length) sections.push({ id: `sec-${key}`, title, cls: `sec-${key}`, body: itemList(facts[key]), count: facts[key].length });
   }
+  if (facts.prs.length) sections.push({ id: "pull-requests", title: "Pull requests", cls: "sec-prs", body: prSection(facts), count: facts.prs.length });
   if (facts.resumes.length) sections.push({ id: "resume-log", title: "Crash & resume log", cls: "sec-resumes", body: resumeList(facts.resumes), count: facts.resumes.length });
   return sections;
 }
@@ -699,22 +776,58 @@ function footerLinksHtml(facts, project) {
 
 const SCRIPT = `(function () {
   var list = document.getElementById("pr-list");
-  if (!list) return;
-  var cards = Array.prototype.slice.call(list.querySelectorAll("li.pr"));
+  var cards = list ? Array.prototype.slice.call(list.querySelectorAll("li.pr")) : [];
   var chips = Array.prototype.slice.call(document.querySelectorAll("[data-filter-strategy]"));
   var retry = document.getElementById("pr-retry");
   var shown = document.getElementById("pr-shown");
-  var state = { strategy: "all", retry: false, sort: "order" };
+  var search = document.getElementById("pr-search");
+  var empty = document.getElementById("pr-empty");
+  var clear = document.getElementById("pr-clear");
+  var state = { strategy: "all", retry: false, sort: "order", query: "" };
+  function readUrl() {
+    var hash = location.hash || "";
+    if (hash.indexOf("#prs?") !== 0) return;
+    hash.slice(5).split("&").forEach(function (pair) {
+      var cut = pair.indexOf("=");
+      var key = cut === -1 ? pair : pair.slice(0, cut);
+      var value = cut === -1 ? "" : decodeURIComponent(pair.slice(cut + 1));
+      if (key === "strategy" && value) state.strategy = value;
+      else if (key === "retry") state.retry = value === "1";
+      else if (key === "sort" && value) state.sort = value;
+      else if (key === "q") state.query = value.trim().toLowerCase();
+    });
+    var known = false;
+    chips.forEach(function (chip) { if (chip.getAttribute("data-filter-strategy") === state.strategy) known = true; });
+    if (!known) state.strategy = "all";
+    if (["order", "pr", "file"].indexOf(state.sort) === -1) state.sort = "order";
+  }
+  function syncUrl() {
+    if (!list || !window.history || !history.replaceState) return;
+    var parts = [];
+    if (state.strategy !== "all") parts.push("strategy=" + encodeURIComponent(state.strategy));
+    if (state.retry) parts.push("retry=1");
+    if (state.sort !== "order") parts.push("sort=" + encodeURIComponent(state.sort));
+    if (state.query) parts.push("q=" + encodeURIComponent(state.query));
+    try {
+      history.replaceState(null, "", parts.length ? "#prs?" + parts.join("&") : location.pathname + location.search);
+    } catch (error) {}
+  }
   function apply() {
     var visible = 0;
     cards.forEach(function (card) {
+      var hay = (card.getAttribute("data-search") || "").toLowerCase();
       var ok = (state.strategy === "all" || card.getAttribute("data-strategy") === state.strategy) &&
-        (!state.retry || Number(card.getAttribute("data-attempts")) > 1);
+        (!state.retry || Number(card.getAttribute("data-attempts")) > 1) &&
+        (!state.query || hay.indexOf(state.query) !== -1);
       if (ok) { card.removeAttribute("hidden"); visible += 1; } else { card.setAttribute("hidden", ""); }
     });
     if (shown) shown.textContent = "Showing " + visible + " of " + cards.length;
+    if (empty) {
+      if (visible === 0) empty.removeAttribute("hidden"); else empty.setAttribute("hidden", "");
+    }
   }
   function applySort() {
+    if (!list) return;
     cards.slice().sort(function (a, b) {
       if (state.sort === "file") return a.getAttribute("data-file").localeCompare(b.getAttribute("data-file"));
       if (state.sort === "pr") return Number(a.getAttribute("data-pr")) - Number(b.getAttribute("data-pr"));
@@ -726,12 +839,30 @@ const SCRIPT = `(function () {
       state.strategy = chip.getAttribute("data-filter-strategy");
       chips.forEach(function (other) { other.setAttribute("aria-pressed", other === chip ? "true" : "false"); });
       apply();
+      syncUrl();
     });
   });
   if (retry) retry.addEventListener("click", function () {
     state.retry = !state.retry;
     retry.setAttribute("aria-pressed", state.retry ? "true" : "false");
     apply();
+    syncUrl();
+  });
+  if (search) search.addEventListener("input", function () {
+    state.query = search.value.trim().toLowerCase();
+    apply();
+    syncUrl();
+  });
+  if (clear) clear.addEventListener("click", function () {
+    state.strategy = "all";
+    state.retry = false;
+    state.query = "";
+    chips.forEach(function (chip) { chip.setAttribute("aria-pressed", chip.getAttribute("data-filter-strategy") === "all" ? "true" : "false"); });
+    if (retry) retry.setAttribute("aria-pressed", "false");
+    if (search) search.value = "";
+    apply();
+    syncUrl();
+    if (search) search.focus();
   });
   var sortBtn = document.getElementById("pr-sort-btn");
   var sortText = document.getElementById("pr-sort-btn-text");
@@ -769,6 +900,7 @@ const SCRIPT = `(function () {
     sortText.textContent = opt.textContent.trim();
     applySort();
     closeSort();
+    syncUrl();
     sortBtn.focus();
   }
   if (sortBtn && sortMenu && sortText && sortOpts.length) {
@@ -799,6 +931,83 @@ const SCRIPT = `(function () {
       if (!sortMenu.hasAttribute("hidden") && !sortBtn.contains(event.target) && !sortMenu.contains(event.target)) closeSort();
     });
   }
+  readUrl();
+  chips.forEach(function (chip) { chip.setAttribute("aria-pressed", chip.getAttribute("data-filter-strategy") === state.strategy ? "true" : "false"); });
+  if (retry) retry.setAttribute("aria-pressed", state.retry ? "true" : "false");
+  if (search) search.value = state.query;
+  if (sortText && sortOpts.length) {
+    sortOpts.forEach(function (opt) {
+      var on = opt.getAttribute("data-sort") === state.sort;
+      opt.setAttribute("aria-selected", on ? "true" : "false");
+      if (on) sortText.textContent = opt.textContent.trim();
+    });
+  }
+  applySort();
+  apply();
+  function legacyCopy(text) {
+    try {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      var ok = document.execCommand("copy");
+      document.body.removeChild(area);
+      return ok;
+    } catch (error) {
+      return false;
+    }
+  }
+  function copyText(text, done) {
+    if (legacyCopy(text)) { done(); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () {});
+    }
+  }
+  Array.prototype.slice.call(document.querySelectorAll("[data-copy]")).forEach(function (button) {
+    button.addEventListener("click", function () {
+      copyText(button.getAttribute("data-copy"), function () {
+        var label = button.getAttribute("data-label") || button.textContent;
+        button.setAttribute("data-copied", "1");
+        button.textContent = "Copied ✓";
+        window.setTimeout(function () {
+          button.removeAttribute("data-copied");
+          button.textContent = label;
+        }, 1400);
+      });
+    });
+  });
+  var winEl = document.querySelector(".window");
+  if (winEl && winEl.getAttribute("data-start") && winEl.getAttribute("data-end") && window.Intl) {
+    try {
+      var fmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+      var from = new Date(winEl.getAttribute("data-start"));
+      var to = new Date(winEl.getAttribute("data-end"));
+      if (!isNaN(from.getTime()) && !isNaN(to.getTime())) {
+        winEl.title = "Your local time: " + fmt.format(from) + " → " + fmt.format(to);
+      }
+    } catch (error) {}
+  }
+  var tocLinks = Array.prototype.slice.call(document.querySelectorAll(".toc a"));
+  if (tocLinks.length && "IntersectionObserver" in window) {
+    var byId = {};
+    tocLinks.forEach(function (link) { byId[link.getAttribute("href").slice(1)] = link; });
+    var spy = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        var active = byId[entry.target.id];
+        if (!active) return;
+        tocLinks.forEach(function (link) { link.removeAttribute("aria-current"); });
+        active.setAttribute("aria-current", "true");
+      });
+    }, { rootMargin: "-15% 0px -75% 0px" });
+    Object.keys(byId).forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) spy.observe(el);
+    });
+  }
 })();`;
 
 function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
@@ -808,10 +1017,12 @@ function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
   const heading = `${esc(name)} morning report`;
   const sub = subLine(project, facts.shiftId);
   const win = runWindow(facts);
-  const winHtml = win ? `<p class="window">${esc(win)}</p>\n` : "";
+  const winAttrs = ` data-start="${esc(facts.startedAt ?? "")}" data-end="${esc(facts.finishedAt ?? "")}"`;
+  const winHtml = win ? `<p class="window"${winAttrs}>${esc(win)}</p>\n` : "";
   const cards = statCards(facts, unit);
   const meta = metaHtml(facts);
-  const sections = reportSections({ facts, summary, scariest });
+  const attention = attentionHtml(facts);
+  const sections = reportSections({ facts, summary, scariest, unit });
   const toc = tocNav(sections);
   const body = sections.map(sectionHtml).join("\n");
   return `<!doctype html>
@@ -835,7 +1046,7 @@ ${winHtml}<h1>${heading}<span class="accent" aria-hidden="true">.</span></h1>
 <div class="stats">
 ${cards}
 </div>
-${meta}${toc}
+${meta}${attention}${toc}
 ${body}
 <footer>
 ${footerLinksHtml(facts, project)}<p>${FOOTER}</p>
