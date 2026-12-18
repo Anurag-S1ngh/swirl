@@ -381,10 +381,11 @@ function prTools(prs) {
   const retried = prs.filter((pr) => Number(pr.attempts) > 1).length;
   if (retried > 0) chips.push(`<button type="button" class="chip" id="pr-retry" aria-pressed="false">Retried only <span>${retried}</span></button>`);
   const sorts = [["order", "Priority"], ["pr", "PR number"], ["file", "File A–Z"]];
-  const sortButtons = sorts.map(([value, label], i) => `<button type="button" class="chip" data-sort="${value}" aria-pressed="${i === 0 ? "true" : "false"}">${label}</button>`).join("");
+  const sortOptions = sorts.map(([value, label], i) => `<li class="picker-opt" role="option" id="pr-sort-opt-${value}" data-sort="${value}" aria-selected="${i === 0 ? "true" : "false"}"><span>${label}</span></li>`).join("");
+  const sortPicker = `<div class="sort"><span class="sort-label" id="pr-sort-label">Sort</span><div class="picker"><button type="button" class="picker-btn" id="pr-sort-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="pr-sort-label pr-sort-btn"><span id="pr-sort-btn-text">Priority</span><svg class="picker-chev" viewBox="0 0 12 8" aria-hidden="true" focusable="false"><path d="M1 1.5 6 6.5 11 1.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><ul class="picker-menu" id="pr-sort-menu" role="listbox" aria-labelledby="pr-sort-label" hidden>${sortOptions}</ul></div></div>`;
   return `<div class="pr-tools">
 <div class="chips" role="group" aria-label="Filter pull requests">${chips.join("")}</div>
-<div class="sort" role="group" aria-label="Sort pull requests"><span class="sort-label">Sort</span>${sortButtons}</div>
+${sortPicker}
 <span class="shown" id="pr-shown" aria-live="polite">Showing ${prs.length} of ${prs.length}</span>
 </div>`;
 }
@@ -543,7 +544,19 @@ p { margin: 0; }
 .chip-dot.pill-stone { background: #b9b2a4; }
 .sort { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .sort-label { font-size: 12px; font-weight: 600; color: #555149; margin-right: 2px; }
-.chip:focus-visible, .legend summary:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.picker { position: relative; display: inline-block; }
+.picker-btn { appearance: none; display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: #3f3b34; font: inherit; font-size: 12px; font-weight: 600; line-height: 1.4; cursor: pointer; transition: border-color .15s ease; }
+.picker-btn:hover { border-color: #b9b2a4; }
+.picker-btn[aria-expanded="true"] { border-color: var(--ink); }
+.picker-chev { width: 10px; height: 7px; flex: none; transition: transform .15s ease; }
+.picker-btn[aria-expanded="true"] .picker-chev { transform: rotate(180deg); }
+.picker-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 168px; margin: 0; padding: 6px; list-style: none; display: grid; gap: 2px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 18px 36px -24px rgba(31, 29, 26, .35); }
+.picker-menu[hidden] { display: none; }
+.picker-opt { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; font-size: 12.5px; font-weight: 600; color: #3f3b34; cursor: pointer; white-space: nowrap; }
+.picker-opt:hover, .picker-opt.is-active { background: var(--soft); }
+.picker-opt[aria-selected="true"] { font-weight: 700; color: var(--ink); }
+.picker-opt[aria-selected="true"]::after { content: "✓"; margin-left: auto; font-weight: 700; }
+.chip:focus-visible, .legend summary:focus-visible, .picker-btn:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 .shown { font-size: 12px; color: #777164; font-variant-numeric: tabular-nums; }
 .legend { margin: 0 0 14px; }
 .legend summary { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px; border: 1px dashed #cfc9bc; background: #fff; color: #555149; font-size: 12px; font-weight: 600; cursor: pointer; list-style: none; }
@@ -726,16 +739,8 @@ const SCRIPT = `(function () {
   var cards = Array.prototype.slice.call(list.querySelectorAll("li.pr"));
   var chips = Array.prototype.slice.call(document.querySelectorAll("[data-filter-strategy]"));
   var retry = document.getElementById("pr-retry");
-  var sortButtons = Array.prototype.slice.call(document.querySelectorAll("[data-sort]"));
   var shown = document.getElementById("pr-shown");
   var state = { strategy: "all", retry: false, sort: "order" };
-  function applySort() {
-    cards.slice().sort(function (a, b) {
-      if (state.sort === "file") return a.getAttribute("data-file").localeCompare(b.getAttribute("data-file"));
-      if (state.sort === "pr") return Number(a.getAttribute("data-pr")) - Number(b.getAttribute("data-pr"));
-      return Number(a.getAttribute("data-order")) - Number(b.getAttribute("data-order"));
-    }).forEach(function (card) { list.appendChild(card); });
-  }
   function apply() {
     var visible = 0;
     cards.forEach(function (card) {
@@ -744,6 +749,13 @@ const SCRIPT = `(function () {
       if (ok) { card.removeAttribute("hidden"); visible += 1; } else { card.setAttribute("hidden", ""); }
     });
     if (shown) shown.textContent = "Showing " + visible + " of " + cards.length;
+  }
+  function applySort() {
+    cards.slice().sort(function (a, b) {
+      if (state.sort === "file") return a.getAttribute("data-file").localeCompare(b.getAttribute("data-file"));
+      if (state.sort === "pr") return Number(a.getAttribute("data-pr")) - Number(b.getAttribute("data-pr"));
+      return Number(a.getAttribute("data-order")) - Number(b.getAttribute("data-order"));
+    }).forEach(function (card) { list.appendChild(card); });
   }
   chips.forEach(function (chip) {
     chip.addEventListener("click", function () {
@@ -757,13 +769,72 @@ const SCRIPT = `(function () {
     retry.setAttribute("aria-pressed", state.retry ? "true" : "false");
     apply();
   });
-  sortButtons.forEach(function (button) {
-    button.addEventListener("click", function () {
-      state.sort = button.getAttribute("data-sort");
-      sortButtons.forEach(function (other) { other.setAttribute("aria-pressed", other === button ? "true" : "false"); });
-      applySort();
+  var sortBtn = document.getElementById("pr-sort-btn");
+  var sortText = document.getElementById("pr-sort-btn-text");
+  var sortMenu = document.getElementById("pr-sort-menu");
+  var sortOpts = sortMenu ? Array.prototype.slice.call(sortMenu.querySelectorAll("[data-sort]")) : [];
+  var sortIndex = 0;
+  function currentSortIndex() {
+    for (var i = 0; i < sortOpts.length; i += 1) {
+      if (sortOpts[i].getAttribute("aria-selected") === "true") return i;
+    }
+    return 0;
+  }
+  function markActive(i) {
+    sortIndex = (i + sortOpts.length) % sortOpts.length;
+    sortOpts.forEach(function (opt, n) { opt.classList.toggle("is-active", n === sortIndex); });
+    sortBtn.setAttribute("aria-activedescendant", sortOpts[sortIndex].id);
+  }
+  function closeSort() {
+    sortMenu.setAttribute("hidden", "");
+    sortBtn.setAttribute("aria-expanded", "false");
+    sortBtn.removeAttribute("aria-activedescendant");
+  }
+  function openSort() {
+    sortMenu.removeAttribute("hidden");
+    sortBtn.setAttribute("aria-expanded", "true");
+    markActive(currentSortIndex());
+  }
+  function chooseSort(i) {
+    var opt = sortOpts[i];
+    state.sort = opt.getAttribute("data-sort");
+    sortOpts.forEach(function (o) {
+      o.setAttribute("aria-selected", o === opt ? "true" : "false");
+      o.classList.remove("is-active");
     });
-  });
+    sortText.textContent = opt.textContent.trim();
+    applySort();
+    closeSort();
+    sortBtn.focus();
+  }
+  if (sortBtn && sortMenu && sortText && sortOpts.length) {
+    sortBtn.addEventListener("click", function () {
+      if (sortMenu.hasAttribute("hidden")) openSort(); else closeSort();
+    });
+    sortBtn.addEventListener("keydown", function (event) {
+      var key = event.key;
+      if (key === "ArrowDown" || key === "ArrowUp") {
+        event.preventDefault();
+        if (sortMenu.hasAttribute("hidden")) {
+          openSort();
+          if (key === "ArrowUp") markActive(sortOpts.length - 1);
+        } else {
+          markActive(sortIndex + (key === "ArrowDown" ? 1 : -1));
+        }
+      } else if (key === "Enter" || key === " ") {
+        if (!sortMenu.hasAttribute("hidden")) { event.preventDefault(); chooseSort(sortIndex); }
+      } else if (key === "Escape" || key === "Tab") {
+        closeSort();
+      }
+    });
+    sortOpts.forEach(function (opt, i) {
+      opt.addEventListener("click", function () { chooseSort(i); });
+      opt.addEventListener("mousemove", function () { markActive(i); });
+    });
+    document.addEventListener("click", function (event) {
+      if (!sortMenu.hasAttribute("hidden") && !sortBtn.contains(event.target) && !sortMenu.contains(event.target)) closeSort();
+    });
+  }
 })();`;
 
 function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
