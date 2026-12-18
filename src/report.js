@@ -478,14 +478,12 @@ a { color: #1d4ed8; text-decoration-thickness: 1px; text-underline-offset: 2px; 
 a:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; border-radius: 8px; }
 code { font-family: var(--font-mono); font-size: .88em; }
 
-.hero { display: grid; grid-template-columns: minmax(0, 1fr) 268px; align-items: center; gap: 16px; margin: 6px 0 14px; }
+.hero { margin: 6px 0 14px; }
 h1 { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: clamp(40px, 6.2vw, 58px); line-height: .98; letter-spacing: -.035em; color: var(--ink); text-wrap: balance; }
 h1 .accent { color: var(--coral); }
 .sub { margin: 16px 0 0; max-width: 56ch; color: var(--muted); font-size: 15px; line-height: 1.6; }
 .sub code { display: inline-block; background: #f1eee6; border: 1px solid #e5e0d5; border-radius: 9px; padding: 2px 8px; font-family: var(--font-body); font-size: 12.5px; color: var(--muted); margin-right: 2px; }
 .window { display: inline-flex; align-items: center; margin: 0 0 16px; padding: 5px 12px; border-radius: 999px; background: #fff3d1; border: 1px solid #f3e0a8; color: #6b4a00; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.hero-art { justify-self: end; width: 100%; max-width: 268px; }
-.hero-art svg { display: block; width: 100%; height: auto; }
 
 .stats { display: flex; flex-wrap: wrap; gap: 12px; margin: 26px 0 12px; }
 .stat { --tile: #ffffff; --tile-ink: var(--ink); --accent: #d8d2c5; flex: 1 1 150px; display: flex; flex-direction: column; gap: 2px; min-height: 112px; padding: 15px 16px 14px; border-radius: 22px; background: var(--tile); color: var(--tile-ink); border: 1px solid rgba(31, 29, 26, .07); }
@@ -602,8 +600,6 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
 
 @media (max-width: 760px) {
   main { padding: 36px 16px 44px; }
-  .hero { grid-template-columns: 1fr; gap: 8px; }
-  .hero-art { justify-self: start; max-width: 190px; margin: 4px 0 6px; }
   .stats { gap: 10px; }
   .stat, .stat.tone-ink { flex: 1 1 140px; }
   .stat { min-height: 100px; padding: 13px 14px 12px; border-radius: 20px; }
@@ -624,7 +620,7 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
   html { scroll-behavior: auto; }
   body { background: #fff; }
   main { max-width: none; padding: 0; }
-  .hero-art, .toc, .pr-tools, .legend summary, .to-top { display: none; }
+  .toc, .pr-tools, .legend summary, .to-top { display: none; }
   section, .stat, .pr, .items li, .log li { break-inside: avoid; box-shadow: none; }
   .pr[hidden] { display: flex !important; }
   .pr-num a { white-space: normal; word-break: break-all; }
@@ -690,35 +686,6 @@ function subLine(project, shiftId) {
   const tag = escapeHtml(project.tagline);
   return `${idHtml} · ${tag}`;
 }
-
-const HERO_ART = `<svg viewBox="0 0 340 236" aria-hidden="true" focusable="false">
-<ellipse cx="174" cy="124" rx="152" ry="98" fill="#f1ede3"/>
-<circle cx="48" cy="52" r="26" fill="#f4f1e9"/>
-<circle cx="300" cy="178" r="20" fill="#f4f1e9"/>
-<path d="M290 28a27 27 0 1 0 23 42 22 22 0 0 1-23-42z" fill="#ffc63d"/>
-<path d="M52 30c2.6 11.4 6.4 15.2 17.8 17.8C58.4 50.4 54.6 54.2 52 65.6 49.4 54.2 45.6 50.4 34.2 47.8 45.6 45.2 49.4 41.4 52 30z" fill="#ffc63d"/>
-<path d="M304 128c1.8 7.8 4.4 10.4 12.2 12.2-7.8 1.8-10.4 4.4-12.2 12.2-1.8-7.8-4.4-10.4-12.2-12.2 7.8-1.8 10.4-4.4 12.2-12.2z" fill="#ffc63d"/>
-<path d="M230 62c8-18 32-18 40 0" fill="none" stroke="#2fc97e" stroke-width="8" stroke-linecap="round"/>
-<path transform="translate(246 146) scale(.8)" d="M34 12C24-4 0 4 0 24c0 15 20 26 34 38 14-12 34-23 34-38C68 4 44-4 34 12z" fill="#ff5a2d"/>
-<rect x="20" y="86" width="22" height="30" rx="8" fill="#ddd7c9" transform="rotate(-12 31 101)"/>
-<circle cx="42" cy="162" r="10" fill="#ff5a2d"/>
-<circle cx="250" cy="212" r="6" fill="#a58bff"/>
-<circle cx="310" cy="204" r="6" fill="#34c77b"/>
-<circle cx="80" cy="28" r="7" fill="#9fc7ff"/>
-<circle cx="66" cy="204" r="12" fill="#e9f1ff" stroke="#4c8dff" stroke-width="7"/>
-<circle cx="150" cy="82" r="31" fill="#7fadff"/>
-<circle cx="190" cy="104" r="31" fill="#7fadff"/>
-<circle cx="190" cy="144" r="31" fill="#7fadff"/>
-<circle cx="150" cy="166" r="31" fill="#7fadff"/>
-<circle cx="110" cy="144" r="31" fill="#7fadff"/>
-<circle cx="110" cy="104" r="31" fill="#7fadff"/>
-<path d="M134 186c-3 12-9 18-20 22M166 186c3 12 9 18 20 22" fill="none" stroke="#1f1d1a" stroke-width="8" stroke-linecap="round"/>
-<path d="M116 208h-12M184 208h12" fill="none" stroke="#ffc63d" stroke-width="9" stroke-linecap="round"/>
-<path d="M94 154c-12 5-19 13-22 25M206 154c12 5 19 13 22 25" fill="none" stroke="#1f1d1a" stroke-width="8" stroke-linecap="round"/>
-<rect x="117" y="93" width="66" height="66" rx="22" fill="#3f7cff"/>
-<rect x="137" y="116" width="9" height="17" rx="4.5" fill="#1f1d1a"/>
-<rect x="155" y="116" width="9" height="17" rx="4.5" fill="#1f1d1a"/>
-</svg>`;
 
 function footerLinksHtml(facts, project) {
   const esc = escapeHtml;
@@ -864,7 +831,6 @@ ${STYLE}
 ${winHtml}<h1>${heading}<span class="accent" aria-hidden="true">.</span></h1>
 <p class="sub">${sub}</p>
 </div>
-<div class="hero-art" aria-hidden="true">${HERO_ART}</div>
 </header>
 <div class="stats">
 ${cards}
