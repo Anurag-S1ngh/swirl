@@ -380,9 +380,11 @@ function prTools(prs) {
   }
   const retried = prs.filter((pr) => Number(pr.attempts) > 1).length;
   if (retried > 0) chips.push(`<button type="button" class="chip" id="pr-retry" aria-pressed="false">Retried only <span>${retried}</span></button>`);
+  const sorts = [["order", "Priority"], ["pr", "PR number"], ["file", "File A–Z"]];
+  const sortButtons = sorts.map(([value, label], i) => `<button type="button" class="chip" data-sort="${value}" aria-pressed="${i === 0 ? "true" : "false"}">${label}</button>`).join("");
   return `<div class="pr-tools">
 <div class="chips" role="group" aria-label="Filter pull requests">${chips.join("")}</div>
-<label class="sort">Sort <select id="pr-sort"><option value="order">Priority</option><option value="pr">PR number</option><option value="file">File A–Z</option></select></label>
+<div class="sort" role="group" aria-label="Sort pull requests"><span class="sort-label">Sort</span>${sortButtons}</div>
 <span class="shown" id="pr-shown" aria-live="polite">Showing ${prs.length} of ${prs.length}</span>
 </div>`;
 }
@@ -539,9 +541,9 @@ p { margin: 0; }
 .chip-dot.pill-coral { background: #f0552d; }
 .chip-dot.pill-yellow { background: #f5b301; }
 .chip-dot.pill-stone { background: #b9b2a4; }
-.sort { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #555149; }
-.sort select { font: inherit; color: #3f3b34; background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 4px 9px; cursor: pointer; }
-.sort select:focus-visible, .chip:focus-visible, .legend summary:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.sort { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sort-label { font-size: 12px; font-weight: 600; color: #555149; margin-right: 2px; }
+.chip:focus-visible, .legend summary:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 .shown { font-size: 12px; color: #777164; font-variant-numeric: tabular-nums; }
 .legend { margin: 0 0 14px; }
 .legend summary { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px; border: 1px dashed #cfc9bc; background: #fff; color: #555149; font-size: 12px; font-weight: 600; cursor: pointer; list-style: none; }
@@ -724,9 +726,16 @@ const SCRIPT = `(function () {
   var cards = Array.prototype.slice.call(list.querySelectorAll("li.pr"));
   var chips = Array.prototype.slice.call(document.querySelectorAll("[data-filter-strategy]"));
   var retry = document.getElementById("pr-retry");
-  var sort = document.getElementById("pr-sort");
+  var sortButtons = Array.prototype.slice.call(document.querySelectorAll("[data-sort]"));
   var shown = document.getElementById("pr-shown");
-  var state = { strategy: "all", retry: false };
+  var state = { strategy: "all", retry: false, sort: "order" };
+  function applySort() {
+    cards.slice().sort(function (a, b) {
+      if (state.sort === "file") return a.getAttribute("data-file").localeCompare(b.getAttribute("data-file"));
+      if (state.sort === "pr") return Number(a.getAttribute("data-pr")) - Number(b.getAttribute("data-pr"));
+      return Number(a.getAttribute("data-order")) - Number(b.getAttribute("data-order"));
+    }).forEach(function (card) { list.appendChild(card); });
+  }
   function apply() {
     var visible = 0;
     cards.forEach(function (card) {
@@ -748,13 +757,12 @@ const SCRIPT = `(function () {
     retry.setAttribute("aria-pressed", state.retry ? "true" : "false");
     apply();
   });
-  if (sort) sort.addEventListener("change", function () {
-    var mode = sort.value;
-    cards.slice().sort(function (a, b) {
-      if (mode === "file") return a.getAttribute("data-file").localeCompare(b.getAttribute("data-file"));
-      if (mode === "pr") return Number(a.getAttribute("data-pr")) - Number(b.getAttribute("data-pr"));
-      return Number(a.getAttribute("data-order")) - Number(b.getAttribute("data-order"));
-    }).forEach(function (card) { list.appendChild(card); });
+  sortButtons.forEach(function (button) {
+    button.addEventListener("click", function () {
+      state.sort = button.getAttribute("data-sort");
+      sortButtons.forEach(function (other) { other.setAttribute("aria-pressed", other === button ? "true" : "false"); });
+      applySort();
+    });
   });
 })();`;
 

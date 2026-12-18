@@ -94,9 +94,9 @@ p { margin: 0; }
 .chip-dot.pill-coral { background: #f0552d; }
 .chip-dot.pill-yellow { background: #f5b301; }
 .chip-dot.pill-stone { background: #b9b2a4; }
-.sort { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #555149; }
-.sort select { font: inherit; color: #3f3b34; background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 4px 9px; cursor: pointer; }
-.sort select:focus-visible, .chip:focus-visible, .legend summary:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.sort { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sort-label { font-size: 12px; font-weight: 600; color: #555149; margin-right: 2px; }
+.chip:focus-visible, .legend summary:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 .shown { font-size: 12px; color: #777164; font-variant-numeric: tabular-nums; }
 .legend { margin: 0 0 14px; }
 .legend summary { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px; border: 1px dashed #cfc9bc; background: #fff; color: #555149; font-size: 12px; font-weight: 600; cursor: pointer; list-style: none; }
@@ -239,7 +239,7 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
 <p class="pr-passed"><span class="ok-dot" aria-hidden="true"></span>All 31 PRs passed the Gatekeeper: finding gone · 0 new issues · SonarQube gate OK.</p>
 <div class="pr-tools">
 <div class="chips" role="group" aria-label="Filter pull requests"><button type="button" class="chip" data-filter-strategy="all" aria-pressed="true">All <span>31</span></button><button type="button" class="chip" data-filter-strategy="log-and-continue" aria-pressed="false"><span class="chip-dot pill-green" aria-hidden="true"></span>log-and-continue <span>25</span></button><button type="button" class="chip" data-filter-strategy="await" aria-pressed="false"><span class="chip-dot pill-blue" aria-hidden="true"></span>await <span>5</span></button><button type="button" class="chip" data-filter-strategy="log-and-rethrow" aria-pressed="false"><span class="chip-dot pill-coral" aria-hidden="true"></span>log-and-rethrow <span>1</span></button><button type="button" class="chip" id="pr-retry" aria-pressed="false">Retried only <span>7</span></button></div>
-<label class="sort">Sort <select id="pr-sort"><option value="order">Priority</option><option value="pr">PR number</option><option value="file">File A–Z</option></select></label>
+<div class="sort" role="group" aria-label="Sort pull requests"><span class="sort-label">Sort</span><button type="button" class="chip" data-sort="order" aria-pressed="true">Priority</button><button type="button" class="chip" data-sort="pr" aria-pressed="false">PR number</button><button type="button" class="chip" data-sort="file" aria-pressed="false">File A–Z</button></div>
 <span class="shown" id="pr-shown" aria-live="polite">Showing 31 of 31</span>
 </div>
 <details class="legend"><summary>What do the pills mean?</summary><dl><div><dt><span class="pill pill-green">log-and-continue</span></dt><dd>Logs the error and keeps the previous behaviour.</dd></div><div><dt><span class="pill pill-coral">log-and-rethrow</span></dt><dd>Logs the error and rethrows it so callers see it.</dd></div><div><dt><span class="pill pill-blue">await</span></dt><dd>Awaits the promise so rejections surface instead of vanishing.</dd></div><div><dt><span class="pill pill-yellow">2 attempts</span></dt><dd>The gatekeeper rejected an earlier try and sent its feedback back to the agent.</dd></div></dl></details>
@@ -446,9 +446,16 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
   var cards = Array.prototype.slice.call(list.querySelectorAll("li.pr"));
   var chips = Array.prototype.slice.call(document.querySelectorAll("[data-filter-strategy]"));
   var retry = document.getElementById("pr-retry");
-  var sort = document.getElementById("pr-sort");
+  var sortButtons = Array.prototype.slice.call(document.querySelectorAll("[data-sort]"));
   var shown = document.getElementById("pr-shown");
-  var state = { strategy: "all", retry: false };
+  var state = { strategy: "all", retry: false, sort: "order" };
+  function applySort() {
+    cards.slice().sort(function (a, b) {
+      if (state.sort === "file") return a.getAttribute("data-file").localeCompare(b.getAttribute("data-file"));
+      if (state.sort === "pr") return Number(a.getAttribute("data-pr")) - Number(b.getAttribute("data-pr"));
+      return Number(a.getAttribute("data-order")) - Number(b.getAttribute("data-order"));
+    }).forEach(function (card) { list.appendChild(card); });
+  }
   function apply() {
     var visible = 0;
     cards.forEach(function (card) {
@@ -470,13 +477,12 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
     retry.setAttribute("aria-pressed", state.retry ? "true" : "false");
     apply();
   });
-  if (sort) sort.addEventListener("change", function () {
-    var mode = sort.value;
-    cards.slice().sort(function (a, b) {
-      if (mode === "file") return a.getAttribute("data-file").localeCompare(b.getAttribute("data-file"));
-      if (mode === "pr") return Number(a.getAttribute("data-pr")) - Number(b.getAttribute("data-pr"));
-      return Number(a.getAttribute("data-order")) - Number(b.getAttribute("data-order"));
-    }).forEach(function (card) { list.appendChild(card); });
+  sortButtons.forEach(function (button) {
+    button.addEventListener("click", function () {
+      state.sort = button.getAttribute("data-sort");
+      sortButtons.forEach(function (other) { other.setAttribute("aria-pressed", other === button ? "true" : "false"); });
+      applySort();
+    });
   });
 })();
 </script>

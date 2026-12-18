@@ -369,7 +369,9 @@ test("report adds section nav, PR filter controls, legend and run window", () =>
   assert.ok(html.includes('data-filter-strategy="minimal"'));
   assert.ok(html.includes('data-filter-strategy="guard"'));
   assert.ok(html.includes('id="pr-retry"'));
-  assert.ok(html.includes('id="pr-sort"'));
+  assert.ok(html.includes('data-sort="order"'));
+  assert.ok(html.includes('data-sort="file"'));
+  assert.equal(html.includes("<select"), false);
   assert.ok(html.includes('<details class="legend">'));
   assert.ok(html.includes("All 2 PRs passed the Gatekeeper"));
   assert.ok(html.includes("2 attempts"));
