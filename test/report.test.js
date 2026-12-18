@@ -412,3 +412,36 @@ test("report adds section nav, PR filter controls, legend and run window", () =>
   assert.equal(none.html.includes('id="pr-retry"'), false);
   assert.equal(none.html.includes('class="pr-passed"'), false);
 });
+
+test("proof drawer, timeline, budget gauge, extra sorts and theme hooks", () => {
+  const ledger = makeLedger({ budgets: { maxUsdPerShift: 10 }, githubRepo: "acme/uptime-kuma", sonarProject: "acme_uptime-kuma" });
+  ledger.findings.f1.sonar = { findingGone: true, newIssues: [], gate: "OK", gateBranch: "swirl-gate/f1", dashboard: "https://sonarcloud.io/dashboard?id=acme_uptime-kuma&branch=x" };
+  ledger.findings.f1.lastCommit = "abc1234def5678";
+  ledger.findings.f1.tests = { own: [{ passed: true, tests: 2 }, { passed: true, tests: 2 }, { passed: true, tests: 2 }], related: [{ passed: true }] };
+  ledger.findings.f2.rejections = [{ attempt: 1, stage: "sonar", reason: "gate failed on coverage" }];
+  ledger.findings.f1.startedAt = "2026-12-16T22:00:00.000Z";
+  ledger.findings.f1.finishedAt = "2026-12-16T23:00:00.000Z";
+  ledger.findings.f2.startedAt = "2026-12-16T23:00:00.000Z";
+  ledger.findings.f2.finishedAt = "2026-12-17T01:00:00.000Z";
+  const { html, facts } = buildReport({ project, ledger, events, now: NOW });
+
+  assert.ok(html.includes("12% of $10 cap"));
+  assert.ok(html.includes('id="copy-digest"'));
+  assert.ok(html.includes('id="print-report"'));
+  assert.ok(html.includes('id="theme-toggle"'));
+  assert.ok(html.includes("Show proof"));
+  assert.ok(html.includes("SonarQube gate"));
+  assert.ok(html.includes("https://github.com/acme/uptime-kuma/commit/abc1234def5678"));
+  assert.ok(html.includes("https://github.com/acme/uptime-kuma/pull/12/files"));
+  assert.ok(html.includes("2 new tests passed 3/3 runs"));
+  assert.ok(html.includes("1/1 related test file passed"));
+  assert.ok(html.includes("gate failed on coverage"));
+  assert.ok(html.includes("Night timeline"));
+  assert.ok(html.includes("tl-seg"));
+  assert.equal(facts.timeline.segments.length, 2);
+  assert.equal(facts.timeline.segments[0].status, "pr_opened");
+  assert.ok(html.includes('data-sort="cost"'));
+  assert.ok(html.includes('data-sort="attempts"'));
+  assert.ok(html.includes('href="index.html"'));
+  assert.ok(html.includes("<kbd>/</kbd>"));
+});

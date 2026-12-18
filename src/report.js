@@ -147,6 +147,133 @@ function resolveTiming(ledger, lastStamp, nowMs) {
   return { startedAt, finishedAt, durationMinutes: minutes };
 }
 
+function testsProof(fd) {
+  const own = Array.isArray(fd?.tests?.own) ? fd.tests.own : [];
+  const related = Array.isArray(fd?.tests?.related) ? fd.tests.related : [];
+  const suite = Array.isArray(fd?.tests?.suite) ? fd.tests.suite : [];
+  const parts = [];
+  if (own.length) {
+    const n = Number(own[0].tests) || 0;
+    const passed = own.filter((r) => r.passed).length;
+    parts.push(`${n} new test${n === 1 ? "" : "s"} passed ${passed}/${own.length} runs`);
+  }
+  if (related.length) {
+    const ok = related.filter((r) => r.passed).length;
+    parts.push(`${ok}/${related.length} related test file${related.length === 1 ? "" : "s"} passed`);
+  }
+  const pins = Number(fd?.pinCases);
+  if (Number.isFinite(pins) && pins > 0) parts.push(`${pins} pin case${pins === 1 ? "" : "s"}`);
+  if (suite.length) {
+    const passed = suite.filter((r) => r.passed).length;
+    const n = Number(suite[0].tests) || 0;
+    parts.push(`full suite (${n} tests) passed ${passed}/${suite.length} runs`);
+  }
+  return parts.join(" · ");
+}
+
+function proofEntry(fd, repo, sonarProject) {
+  const sonar = fd?.sonar && typeof fd.sonar === "object" ? fd.sonar : {};
+  const rejections = Array.isArray(fd?.rejections) ? fd.rejections : [];
+  const commits = [fd?.lastCommit, ...Object.values(fd?.refactorCommits ?? {})].filter((v) => typeof v === "string" && v);
+  const sha = commits.length ? commits[commits.length - 1] : "";
+  const newIssues = Array.isArray(sonar.newIssues) ? sonar.newIssues.length : null;
+  const sonarBits = [];
+  if (sonar.findingGone === true) sonarBits.push("finding gone");
+  if (newIssues != null) sonarBits.push(`${newIssues} new issue${newIssues === 1 ? "" : "s"}`);
+  if (typeof sonar.gate === "string" && sonar.gate) sonarBits.push(`gate ${sonar.gate}`);
+  const reasons = rejections
+    .filter((r) => r && (r.reason || r.stage))
+    .slice(0, 3)
+    .map((r) => `#${r.attempt ?? "?"} ${r.stage ?? "gate"}: ${String(r.reason ?? "").slice(0, 180)}`);
+  const attempts = Number(fd?.attempts) || 0;
+  let attemptsText = "Passed on the first attempt.";
+  if (reasons.length) attemptsText = `${attempts} attempt${attempts === 1 ? "" : "s"} — ${reasons.join("; ")}`;
+  else if (attempts > 1) attemptsText = `${attempts} attempts`;
+  return {
+    repo,
+    sha,
+    sonarProject,
+    dashboard: typeof sonar.dashboard === "string" && isHttps(sonar.dashboard) ? sonar.dashboard : "",
+    sonarText: sonarBits.join(" · "),
+    testsText: testsProof(fd),
+    attemptsText
+  };
+}
+
+function clockUtc(ms) {
+  const d = new Date(ms);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function timelineFacts(ledger, log, startedAt, finishedAt) {
+  const startMs = Date.parse(startedAt);
+  const endMs = Date.parse(finishedAt);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+  const span = endMs - startMs;
+  const pct = (ms) => Math.round(((ms - startMs) / span) * 1000) / 10;
+  const queue = Array.isArray(ledger.queue) ? ledger.queue : [];
+  const findings = ledger.findings ?? {};
+  const byKey = new Map();
+  for (const e of log) {
+    if (!e || typeof e.key !== "string" || typeof e.event !== "string" || !e.event.startsWith("finding.")) continue;
+    const t = Date.parse(e.ts);
+    if (!Number.isFinite(t)) continue;
+    const cur = byKey.get(e.key) ?? { first: t, last: t, retries: 0 };
+    if (t < cur.first) cur.first = t;
+    if (t > cur.last) cur.last = t;
+    if (e.event === "finding.retry") cur.retries += 1;
+    byKey.set(e.key, cur);
+  }
+  const segments = [];
+  let queueDoneMs = startMs;
+  for (const item of queue) {
+    const fd = findings[item.key] ?? {};
+    let spanInfo = byKey.get(item.key);
+    if (!spanInfo) {
+      const a = Date.parse(fd.startedAt);
+      const b = Date.parse(fd.finishedAt);
+      if (Number.isFinite(a)) spanInfo = { first: a, last: Number.isFinite(b) ? b : a, retries: Math.max(0, (Number(fd.attempts) || 1) - 1) };
+    }
+    if (!spanInfo) continue;
+    if (spanInfo.last > queueDoneMs) queueDoneMs = spanInfo.last;
+    const left = Math.max(0, Math.min(100, pct(spanInfo.first)));
+    const right = Math.max(left, Math.min(100, pct(spanInfo.last)));
+    const status = fd.status ?? "unfinished";
+    segments.push({
+      key: item.key,
+      file: item.file ?? item.key,
+      status,
+      retried: spanInfo.retries > 0 || Number(fd.attempts) > 1,
+      left: Math.round(left * 10) / 10,
+      width: Math.max(0.5, Math.round((right - left) * 10) / 10),
+      title: `${item.file ?? item.key} · ${status}${spanInfo.retries ? ` · ${spanInfo.retries} retry${spanInfo.retries === 1 ? "" : "s"}` : ""}`
+    });
+  }
+  if (!segments.length) return null;
+  let patrols = 0;
+  let patrolNew = 0;
+  for (const e of log) {
+    if (e?.event !== "patrol.checked") continue;
+    const t = Date.parse(e.ts);
+    if (!Number.isFinite(t) || t <= queueDoneMs) continue;
+    patrols += 1;
+    const n = Number(e.newFindings);
+    if (Number.isFinite(n)) patrolNew += n;
+  }
+  return {
+    start: clockUtc(startMs),
+    end: clockUtc(endMs),
+    queueDone: clockUtc(queueDoneMs),
+    queueDonePct: Math.min(100, Math.max(0, pct(queueDoneMs))),
+    queueDoneMinutes: Math.max(0, Math.round((queueDoneMs - startMs) / 60000)),
+    segments,
+    patrols,
+    patrolNew
+  };
+}
+
 function buildFacts(ledger, events, nowMs) {
   const queue = Array.isArray(ledger.queue) ? ledger.queue : [];
   const findings = ledger.findings ?? {};
@@ -154,6 +281,11 @@ function buildFacts(ledger, events, nowMs) {
   const log = Array.isArray(events) ? events : [];
   const stamps = log.map((e) => Date.parse(e?.ts)).filter(Number.isFinite).sort((a, b) => a - b);
   const timing = resolveTiming(ledger, stamps.at(-1), nowMs);
+  const repo = typeof ledger.githubRepo === "string" ? ledger.githubRepo : "";
+  const sonarProject = typeof ledger.sonarProject === "string" ? ledger.sonarProject : "";
+  const proofs = {};
+  for (const pr of lists.pr_opened) proofs[pr.key] = proofEntry(findings[pr.key] ?? {}, repo, sonarProject);
+  const budget = Number(ledger.budgets?.maxUsdPerShift);
   return {
     shiftId: ledger.shiftId ?? "",
     startedAt: timing.startedAt,
@@ -172,8 +304,11 @@ function buildFacts(ledger, events, nowMs) {
     failed: lists.failed,
     reverted: lists.reverted,
     unfinished: lists.unfinished,
-    repo: typeof ledger.githubRepo === "string" ? ledger.githubRepo : "",
-    sonarProject: typeof ledger.sonarProject === "string" ? ledger.sonarProject : ""
+    repo,
+    sonarProject,
+    proofs,
+    budgetUsd: Number.isFinite(budget) && budget > 0 ? budget : null,
+    timeline: timelineFacts(ledger, log, timing.startedAt, timing.finishedAt)
   };
 }
 
@@ -296,11 +431,12 @@ function cardNote(note) {
   return `<span class="stat-note">${escapeHtml(note)}</span>`;
 }
 
-function card(label, value, note, tone) {
+function card(label, value, note, tone, meter) {
   const labelHtml = `<span class="stat-label">${escapeHtml(label)}</span>`;
   const valueHtml = `<strong class="stat-value">${escapeHtml(value)}</strong>`;
   const toneClass = tone ? ` ${tone}` : "";
-  return `<div class="stat${toneClass}">${labelHtml}${valueHtml}${cardNote(note)}</div>`;
+  const meterHtml = meter == null ? "" : `<span class="stat-meter" aria-hidden="true"><i style="width:${Math.max(2, Math.min(100, Number(meter) || 0))}%"></i></span>`;
+  return `<div class="stat${toneClass}">${labelHtml}${valueHtml}${cardNote(note)}${meterHtml}</div>`;
 }
 
 const STRATEGY_TONES = { "log-and-continue": "pill-green", "log-and-rethrow": "pill-coral", await: "pill-blue", refactored: "pill-green", "needs-human": "pill-yellow" };
@@ -361,7 +497,25 @@ function prLink(url) {
   return `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 }
 
-function prItem(pr, index) {
+function prProof(pr, proof) {
+  if (!proof) return "";
+  const esc = escapeHtml;
+  const links = [];
+  const prUrl = typeof pr.url === "string" ? pr.url.trim() : "";
+  if (isHttps(prUrl) && /\/pull\/\d+/.test(prUrl)) links.push(`<a href="${esc(prUrl.replace(/\/+$/, "") + "/files")}" target="_blank" rel="noopener noreferrer">Diff ↗</a>`);
+  if (proof.dashboard) links.push(`<a href="${esc(proof.dashboard)}" target="_blank" rel="noopener noreferrer">SonarQube gate ↗</a>`);
+  const repo = safeRepo(proof.repo);
+  if (repo && proof.sha) links.push(`<a href="https://github.com/${esc(repo)}/commit/${esc(proof.sha)}" target="_blank" rel="noopener noreferrer">Commit ${esc(proof.sha.slice(0, 7))} ↗</a>`);
+  const rows = [];
+  if (proof.sonarText) rows.push(`<div><dt>SonarQube</dt><dd>${esc(proof.sonarText)}</dd></div>`);
+  if (proof.testsText) rows.push(`<div><dt>Tests</dt><dd>${esc(proof.testsText)}</dd></div>`);
+  if (proof.attemptsText) rows.push(`<div><dt>Attempts</dt><dd>${esc(proof.attemptsText)}</dd></div>`);
+  const linksHtml = links.length ? `<p class="proof-links">${links.join("")}</p>` : "";
+  if (!linksHtml && !rows.length) return "";
+  return `<details class="pr-proof"><summary>Show proof &amp; links</summary><div class="proof-body">${linksHtml}<dl>${rows.join("")}</dl></div></details>\n`;
+}
+
+function prItem(pr, index, proof) {
   const esc = escapeHtml;
   const loc = location(pr) || pr.key;
   const strategy = pr.strategy || "—";
@@ -373,15 +527,16 @@ function prItem(pr, index) {
   const fileHtml = isHttps(cleanUrl)
     ? `<a class="pr-file" href="${esc(cleanUrl)}" target="_blank" rel="noopener noreferrer">${esc(loc)}</a>`
     : `<span class="pr-file">${esc(loc)}</span>`;
+  const costAttr = pr.costUsd != null ? pr.costUsd : "";
   const costHtml = pr.costUsd != null ? `<span class="pr-cost">$${pr.costUsd.toFixed(2)}</span>` : "";
   const checksHtml = pr.checks ? `<p class="pr-checks">${esc(pr.checks)}</p>` : "";
   const haystack = `${loc} ${pr.key} ${pr.rule || ""} ${strategy} ${pr.summary || ""} ${prNumber(pr.url)}`.toLowerCase();
-  return `<li class="pr" data-strategy="${esc(strategy)}" data-attempts="${esc(pr.attempts)}" data-file="${esc(loc)}" data-pr="${esc(prNumber(pr.url))}" data-order="${index}" data-search="${esc(haystack)}">
+  return `<li class="pr" data-strategy="${esc(strategy)}" data-attempts="${esc(pr.attempts)}" data-cost="${esc(costAttr)}" data-file="${esc(loc)}" data-pr="${esc(prNumber(pr.url))}" data-order="${index}" data-search="${esc(haystack)}">
 <div class="pr-head"><span class="pr-num">${prLink(pr.url)}</span><button type="button" class="pr-key" data-copy="${esc(pr.key)}" data-label="${esc(pr.key)}" title="Copy finding key" aria-label="Copy finding key ${esc(pr.key)}">${esc(pr.key)}</button></div>
 ${fileHtml}
 <div class="pr-tags"><code class="pr-rule">${esc(pr.rule || "—")}</code><span class="pill ${attemptTone}">${attempts}</span><span class="pill ${strategyTone}">${esc(strategy)}</span>${costHtml}</div>
 <p class="pr-summary">${esc(pr.summary || "—")}</p>
-${checksHtml}</li>`;
+${checksHtml}${prProof(pr, proof)}</li>`;
 }
 
 function strategyCounts(prs) {
@@ -402,7 +557,7 @@ function prTools(prs) {
   }
   const retried = prs.filter((pr) => Number(pr.attempts) > 1).length;
   if (retried > 0) chips.push(`<button type="button" class="chip" id="pr-retry" aria-pressed="false">Retried only <span>${retried}</span></button>`);
-  const sorts = [["order", "Priority"], ["pr", "PR number"], ["file", "File A–Z"]];
+  const sorts = [["order", "Priority"], ["pr", "PR number"], ["file", "File A–Z"], ["cost", "Cost"], ["attempts", "Attempts"]];
   const sortOptions = sorts.map(([value, label], i) => `<li class="picker-opt" role="option" id="pr-sort-opt-${value}" data-sort="${value}" aria-selected="${i === 0 ? "true" : "false"}"><span>${label}</span></li>`).join("");
   const sortPicker = `<div class="sort"><span class="sort-label" id="pr-sort-label">Sort</span><div class="picker"><button type="button" class="picker-btn" id="pr-sort-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="pr-sort-label pr-sort-btn"><span id="pr-sort-btn-text">Priority</span><svg class="picker-chev" viewBox="0 0 12 8" aria-hidden="true" focusable="false"><path d="M1 1.5 6 6.5 11 1.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><ul class="picker-menu" id="pr-sort-menu" role="listbox" aria-labelledby="pr-sort-label" hidden>${sortOptions}</ul></div></div>`;
   return `<div class="pr-tools">
@@ -429,8 +584,9 @@ function prLegend(facts) {
   return `<details class="legend"><summary>What do the pills mean?</summary><dl>${rows.join("")}</dl></details>`;
 }
 
-function prList(prs) {
-  return `<ol class="pr-list" id="pr-list">\n${prs.map(prItem).join("\n")}\n</ol>`;
+function prList(prs, proofs) {
+  const items = prs.map((pr, i) => prItem(pr, i, proofs ? proofs[pr.key] : null)).join("\n");
+  return `<ol class="pr-list" id="pr-list">\n${items}\n</ol>`;
 }
 
 function prSection(facts) {
@@ -439,7 +595,7 @@ function prSection(facts) {
   return `<p class="pr-passed"><span class="ok-dot" aria-hidden="true"></span>All ${n} ${prWord} passed the Gatekeeper: finding gone · 0 new issues · SonarQube gate OK.</p>
 ${prTools(facts.prs)}
 ${prLegend(facts)}
-${prList(facts.prs)}
+${prList(facts.prs, facts.proofs)}
 <p class="pr-empty" id="pr-empty" hidden>No PRs match these filters. <button type="button" class="chip" id="pr-clear">Clear filters</button></p>`;
 }
 
@@ -515,6 +671,8 @@ h1 .accent { color: var(--coral); }
 .stat-label { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; opacity: .72; }
 .stat-value { font-family: var(--font-display); font-size: 26px; line-height: 1.12; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .stat-note { font-size: 11.5px; opacity: .7; margin-top: 2px; }
+.stat-meter { display: block; height: 6px; border-radius: 999px; background: rgba(31, 29, 26, .1); margin-top: 8px; overflow: hidden; }
+.stat-meter i { display: block; height: 100%; border-radius: 999px; background: var(--green); }
 .stat.tone-blue { --tile: #e9f1ff; --accent: #3f7cff; }
 .stat.tone-ink { --tile: #1f1d1a; --tile-ink: #ffffff; --accent: #ffc63d; border-color: #1f1d1a; flex: 2 1 300px; }
 .stat.tone-yellow { --tile: #fff3d1; --accent: #f5b301; }
@@ -544,6 +702,7 @@ h2::before { content: ""; width: 9px; height: 9px; border-radius: 3px; backgroun
 .sec-skipped h2::before { background: var(--yellow); }
 .sec-failed h2::before { background: var(--coral); }
 .sec-reverted h2::before { background: var(--lilac); }
+.sec-timeline h2::before { background: var(--blue); }
 .sec-resumes h2::before { background: var(--green); }
 p { margin: 0; }
 .prose { font-family: var(--font-display); font-size: clamp(19px, 2.4vw, 24px); line-height: 1.35; font-weight: 700; letter-spacing: -.015em; color: var(--ink); white-space: pre-line; }
@@ -554,6 +713,7 @@ p { margin: 0; }
 .attention-label { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8a2a10; margin-right: 2px; }
 .attention a { display: inline-flex; padding: 5px 12px; border-radius: 999px; background: #ffe9e1; border: 1px solid #f8d5c6; color: #8a2a10; font-weight: 600; text-decoration: none; }
 .attention a:hover { border-color: #8a2a10; }
+.report-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
 
 .sec-prs { background: transparent; border: 0; box-shadow: none; padding: 0; }
 .sec-prs h2 { margin: 0 0 16px 6px; }
@@ -589,7 +749,7 @@ p { margin: 0; }
 .picker-opt:hover, .picker-opt.is-active { background: var(--soft); }
 .picker-opt[aria-selected="true"] { font-weight: 700; color: var(--ink); }
 .picker-opt[aria-selected="true"]::after { content: "✓"; margin-left: auto; font-weight: 700; }
-.chip:focus-visible, .legend summary:focus-visible, .picker-btn:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.chip:focus-visible, .legend summary:focus-visible, .picker-btn:focus-visible, .pr-proof summary:focus-visible, .pr-key:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 .shown { font-size: 12px; color: #777164; font-variant-numeric: tabular-nums; }
 .legend { margin: 0 0 18px; }
 .legend summary { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px; border: 1px dashed #cfc9bc; background: #fff; color: #555149; font-size: 12px; font-weight: 600; cursor: pointer; list-style: none; }
@@ -617,6 +777,28 @@ a.pr-file:hover { text-decoration: underline; text-underline-offset: 3px; text-d
 .pr-checks { color: #777164; font-size: 12px; font-weight: 500; }
 .pr-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; padding: 18px 20px; border: 1px dashed #cfc9bc; border-radius: 18px; background: #faf8f3; color: #555149; font-size: 13.5px; font-weight: 600; }
 .pr-empty[hidden] { display: none; }
+mark { background: #fff3d1; color: inherit; border-radius: 3px; padding: 0 1px; }
+.pr-proof { margin-top: 2px; font-size: 12.5px; }
+.pr-proof summary { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; border: 1px dashed #cfc9bc; background: #fff; color: #555149; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; list-style: none; }
+.pr-proof summary::-webkit-details-marker { display: none; }
+.pr-proof summary::before { content: "+"; font-weight: 700; line-height: 1; }
+.pr-proof[open] summary::before { content: "–"; }
+.proof-body { margin-top: 10px; padding: 12px 14px; border-radius: 14px; background: #faf8f3; border: 1px solid #f0ece3; }
+.proof-links { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 8px; font-size: 12px; font-weight: 600; }
+.proof-body dl { display: grid; gap: 6px; margin: 0; }
+.proof-body dl div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; }
+.proof-body dt { color: #777164; font-weight: 700; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; padding-top: 2px; }
+.proof-body dd { margin: 0; color: #4a463e; line-height: 1.5; overflow-wrap: anywhere; }
+.tl-track { position: relative; height: 34px; border-radius: 12px; background: #f1eee6; overflow: hidden; }
+.tl-seg { position: absolute; top: 5px; bottom: 5px; border-radius: 5px; background: #16a866; min-width: 3px; }
+.tl-seg.tl-skipped { background: #f5b301; }
+.tl-seg.tl-failed { background: #f0552d; }
+.tl-seg.tl-reverted { background: #7a5af8; }
+.tl-seg.tl-unfinished { background: #b9b2a4; }
+.tl-seg.tl-retry { background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, .45) 0 3px, transparent 3px 7px); }
+.tl-patrol { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(90deg, rgba(31, 29, 26, .08) 0 2px, transparent 2px 7px); }
+.tl-axis { display: flex; justify-content: space-between; margin: 8px 0 0; color: var(--muted); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tl-note { margin: 6px 0 0; color: #4a463e; font-size: 13px; line-height: 1.5; }
 .pr-key { appearance: none; display: inline-block; font-family: var(--font-body); font-size: 11px; line-height: 1.5; color: #8a8579; background: #faf8f3; border: 1px solid #f0ece3; border-radius: 7px; padding: 1px 6px; cursor: pointer; transition: border-color .15s ease, background-color .15s ease, color .15s ease; }
 .pr-key:hover { border-color: #cfc9bc; color: #555149; }
 .pr-key[data-copied="1"] { background: #e2f6ec; border-color: #bfe6d1; color: #0b5e3a; }
@@ -639,10 +821,48 @@ a.pr-file:hover { text-decoration: underline; text-underline-offset: 3px; text-d
 .log time { font-family: var(--font-mono); font-size: 11px; color: #fff; background: var(--ink); padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
 .url { word-break: break-all; color: var(--muted); font-size: 12px; }
 footer { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; display: grid; gap: 4px; }
+.shortcuts { font-size: 11.5px; color: #8a8579; }
+.shortcuts kbd { font-family: var(--font-mono); font-size: 10.5px; background: var(--soft); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; color: #4a463e; }
 .footer-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 6px; font-size: 12.5px; }
 .to-top { position: fixed; right: 18px; bottom: 18px; z-index: 20; display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 50%; background: var(--ink); color: #fff; text-decoration: none; font-size: 18px; line-height: 1; }
 .to-top:hover { background: #fff; color: var(--ink); border: 1px solid var(--ink); }
 .to-top:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+
+html[data-theme="dark"] { color-scheme: dark; --paper: #141311; --card: #1c1a17; --ink: #f3f0e9; --muted: #a8a295; --line: #302d27; --soft: #26231f; }
+html[data-theme="dark"] body { background: radial-gradient(900px 420px at 100% -8%, #1c2740 0%, rgba(28, 39, 64, 0) 62%), radial-gradient(700px 380px at -8% 18%, #33290f 0%, rgba(51, 41, 15, 0) 60%), var(--paper); color: var(--ink); }
+html[data-theme="dark"] a { color: #8ab4ff; }
+html[data-theme="dark"] .window { background: #3a3015; border-color: #5a4a1f; color: #f0d58b; }
+html[data-theme="dark"] .sub code { background: #26231f; border-color: #3a362f; }
+html[data-theme="dark"] .stat { --tile: #1f1d19; border-color: rgba(255, 255, 255, .08); }
+html[data-theme="dark"] .stat.tone-ink { --tile: #f3f0e9; --tile-ink: #171513; --accent: #f5b301; border-color: #f3f0e9; }
+html[data-theme="dark"] .stat.tone-blue { --tile: #1b2942; }
+html[data-theme="dark"] .stat.tone-yellow { --tile: #3a3015; }
+html[data-theme="dark"] .stat.tone-coral { --tile: #3b2119; }
+html[data-theme="dark"] .stat.tone-lilac { --tile: #2a2447; }
+html[data-theme="dark"] .stat.tone-stone { --tile: #26231f; }
+html[data-theme="dark"] .stat.tone-mint { --tile: #173227; }
+html[data-theme="dark"] .stat-meter { background: rgba(255, 255, 255, .16); }
+html[data-theme="dark"] .meta span, html[data-theme="dark"] .toc a, html[data-theme="dark"] .chip, html[data-theme="dark"] .picker-btn, html[data-theme="dark"] .pr-search, html[data-theme="dark"] .picker-menu, html[data-theme="dark"] .legend summary, html[data-theme="dark"] .pr-proof summary, html[data-theme="dark"] .pr-empty { background: #1f1d19; border-color: #35312a; color: #d9d4c8; }
+html[data-theme="dark"] .pr-search::placeholder { color: #8a8579; }
+html[data-theme="dark"] .toc { background: rgba(20, 19, 17, .88); }
+html[data-theme="dark"] .toc a[aria-current="true"], html[data-theme="dark"] .chip[aria-pressed="true"] { background: #f3f0e9; border-color: #f3f0e9; color: #171513; }
+html[data-theme="dark"] .toc a[aria-current="true"] .count { background: rgba(23, 21, 19, .12); color: #171513; }
+html[data-theme="dark"] .toc .count { color: #b9b3a5; }
+html[data-theme="dark"] .chip-dot.pill-stone { background: #8a8579; }
+html[data-theme="dark"] h2, html[data-theme="dark"] .pr-cost, html[data-theme="dark"] .pr-checks, html[data-theme="dark"] .shown, html[data-theme="dark"] .sort-label, html[data-theme="dark"] .pr-key, html[data-theme="dark"] .proof-body dt, html[data-theme="dark"] .pr-proof summary { color: var(--muted); }
+html[data-theme="dark"] .pr-key { background: #26231f; border-color: #35312a; }
+html[data-theme="dark"] .pr, html[data-theme="dark"] .proof-body, html[data-theme="dark"] .items li, html[data-theme="dark"] .log li { background: #1f1d19; border-color: #35312a; }
+html[data-theme="dark"] .pr-summary, html[data-theme="dark"] .pr-passed, html[data-theme="dark"] .recap span, html[data-theme="dark"] .reason, html[data-theme="dark"] .legend dd, html[data-theme="dark"] .proof-body dd, html[data-theme="dark"] .tl-note, html[data-theme="dark"] .pr-rule, html[data-theme="dark"] .picker-opt { color: #d3cec2; }
+html[data-theme="dark"] .recap span, html[data-theme="dark"] .items li code, html[data-theme="dark"] .tl-track { background: #26231f; }
+html[data-theme="dark"] .tl-patrol { background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .1) 0 2px, transparent 2px 7px); }
+html[data-theme="dark"] .pr-num a { background: #f3f0e9; border-color: #f3f0e9; color: #171513; }
+html[data-theme="dark"] .log time { background: #2f2c26; color: #f3f0e9; }
+html[data-theme="dark"] .scariest { background: #33211b; color: #f3d9cd; }
+html[data-theme="dark"] .to-top { background: #f3f0e9; color: #171513; border-color: #f3f0e9; }
+html[data-theme="dark"] .to-top:hover { background: #fff; color: #171513; }
+html[data-theme="dark"] .shortcuts kbd { background: #26231f; color: #d3cec2; border-color: #35312a; }
+html[data-theme="dark"] mark { background: #5a4a1f; color: #fff3d1; }
+html[data-theme="dark"] .ok-dot { box-shadow: 0 0 0 3px rgba(22, 168, 102, .25); }
 
 @media (max-width: 760px) {
   main { padding: 36px 16px 52px; }
@@ -658,6 +878,8 @@ footer { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line);
   .toc a { min-height: 40px; }
   .pr-search { min-height: 40px; }
   .picker-opt { min-height: 40px; align-items: center; }
+  .pr-proof summary { min-height: 40px; }
+  .proof-body dl div { grid-template-columns: 1fr; gap: 2px; }
   .legend dl div { grid-template-columns: 1fr; gap: 4px; }
   .log li { grid-template-columns: 1fr; gap: 6px; }
   .log time { justify-self: start; }
@@ -670,7 +892,7 @@ footer { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line);
   html { scroll-behavior: auto; }
   body { background: #fff; }
   main { max-width: none; padding: 0; }
-  .toc, .pr-tools, .legend summary, .to-top { display: none; }
+  .toc, .pr-tools, .legend summary, .to-top, .report-actions, .shortcuts { display: none; }
   section, .stat, .pr, .items li, .log li { break-inside: avoid; box-shadow: none; }
   .pr[hidden] { display: flex !important; }
   .pr-num a { white-space: normal; word-break: break-all; background: #fff; color: var(--ink); }
@@ -684,6 +906,9 @@ footer { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line);
 
 function statCards(facts, unit) {
   const c = facts.counts;
+  const budget = facts.budgetUsd;
+  const costShare = budget ? (facts.costUsd / budget) * 100 : null;
+  const costNote = budget ? `${Math.round(costShare)}% of $${budget} cap` : "estimated";
   const cards = [
     card("Duration", formatDuration(facts.durationMinutes), "", "tone-blue"),
     card("Fixed", `${c.pr_opened} of ${facts.total}`, `${unit}s`, "tone-ink"),
@@ -692,7 +917,7 @@ function statCards(facts, unit) {
   ];
   if (c.reverted > 0) cards.push(card("Reverted", String(c.reverted), "", "tone-lilac"));
   if (c.unfinished > 0) cards.push(card("Unfinished", String(c.unfinished), "", "tone-stone"));
-  cards.push(card("Cost", `$${facts.costUsd.toFixed(2)}`, "estimated", "tone-mint"), card("Restarts", String(facts.restarts)));
+  cards.push(card("Cost", `$${facts.costUsd.toFixed(2)}`, costNote, "tone-mint", costShare), card("Restarts", String(facts.restarts)));
   return cards.join("\n");
 }
 
@@ -732,9 +957,39 @@ function attentionHtml(facts) {
   return `<p class="attention"><span class="attention-label">Needs attention</span>${links}</p>\n`;
 }
 
+function buildDigest(project, facts, unit) {
+  const c = facts.counts;
+  const name = project.name ?? "Shift";
+  const bits = [`${name} morning report — ${c.pr_opened} of ${facts.total} ${unit}s fixed`];
+  if (c.skipped) bits.push(`${c.skipped} need a human`);
+  if (c.failed) bits.push(`${c.failed} failed`);
+  if (c.reverted) bits.push(`${c.reverted} reverted`);
+  if (c.unfinished) bits.push(`${c.unfinished} unfinished`);
+  bits.push(`$${facts.costUsd.toFixed(2)} estimated`);
+  if (facts.prs.length) bits.push(`${facts.prs.length} draft PR${facts.prs.length === 1 ? "" : "s"}`);
+  const repo = safeRepo(facts.repo || project.targetRepo);
+  if (repo) bits.push(`https://github.com/${repo}/pulls`);
+  return `${bits.join(" · ")}.`;
+}
+
+function timelineHtml(tl) {
+  const esc = escapeHtml;
+  const segs = tl.segments
+    .map((s) => `<span class="tl-seg tl-${esc(s.status)}${s.retried ? " tl-retry" : ""}" style="left:${s.left}%;width:${s.width}%" title="${esc(s.title)}"></span>`)
+    .join("");
+  const patrolWidth = Math.max(0, Math.round((100 - tl.queueDonePct) * 10) / 10);
+  const patrol = patrolWidth > 0.5 ? `<span class="tl-patrol" style="left:${tl.queueDonePct}%;width:${patrolWidth}%" title="On patrol after the queue finished"></span>` : "";
+  let note = `Queue done at ${tl.queueDone} UTC (${formatDuration(tl.queueDoneMinutes)} in)`;
+  if (tl.patrols > 0) note += ` · ${tl.patrols} patrol check${tl.patrols === 1 ? "" : "s"} until ${tl.end} UTC · ${tl.patrolNew} new`;
+  return `<div class="tl-track" role="img" aria-label="Shift timeline, ${esc(note)}">${patrol}${segs}</div>
+<p class="tl-axis"><span>${esc(tl.start)} UTC</span><span>${esc(tl.end)} UTC</span></p>
+<p class="tl-note">${esc(note)}</p>`;
+}
+
 function reportSections({ facts, summary, scariest, unit }) {
   const esc = escapeHtml;
   const sections = [{ id: "summary", title: "Summary", cls: "sec-summary", body: `<p class="prose">${esc(summary)}</p>${recapHtml(facts, unit)}` }];
+  if (facts.timeline) sections.push({ id: "timeline", title: "Night timeline", cls: "sec-timeline", body: timelineHtml(facts.timeline) });
   if (scariest) sections.push({ id: "scariest-find", title: "Scariest find", cls: "sec-scariest", body: `<p class="scariest">${esc(scariest)}</p>` });
   for (const [title, key] of LIST_SECTIONS) {
     if (facts[key].length) sections.push({ id: `sec-${key}`, title, cls: `sec-${key}`, body: itemList(facts[key]), count: facts[key].length });
@@ -770,7 +1025,8 @@ function footerLinksHtml(facts, project) {
   if (repo) links.push(`<a href="https://github.com/${esc(repo)}" target="_blank" rel="noopener noreferrer">${esc(repo)} on GitHub</a>`);
   const sonar = safeSonarProject(facts.sonarProject);
   if (sonar) links.push(`<a href="https://sonarcloud.io/project/overview?id=${esc(sonar)}" target="_blank" rel="noopener noreferrer">SonarQube project</a>`);
-  return links.length ? `<p class="footer-links">${links.join(" ")}</p>\n` : "";
+  links.push('<a href="index.html">All shifts</a>');
+  return `<p class="footer-links">${links.join(" ")}</p>\n`;
 }
 
 const SCRIPT = `(function () {
@@ -783,6 +1039,9 @@ const SCRIPT = `(function () {
   var empty = document.getElementById("pr-empty");
   var clear = document.getElementById("pr-clear");
   var state = { strategy: "all", retry: false, sort: "order", query: "" };
+  function reducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
   function readUrl() {
     var hash = location.hash || "";
     if (hash.indexOf("#prs?") !== 0) return;
@@ -798,7 +1057,7 @@ const SCRIPT = `(function () {
     var known = false;
     chips.forEach(function (chip) { if (chip.getAttribute("data-filter-strategy") === state.strategy) known = true; });
     if (!known) state.strategy = "all";
-    if (["order", "pr", "file"].indexOf(state.sort) === -1) state.sort = "order";
+    if (["order", "pr", "file", "cost", "attempts"].indexOf(state.sort) === -1) state.sort = "order";
   }
   function syncUrl() {
     if (!list || !window.history || !history.replaceState) return;
@@ -811,6 +1070,28 @@ const SCRIPT = `(function () {
       history.replaceState(null, "", parts.length ? "#prs?" + parts.join("&") : location.pathname + location.search);
     } catch (error) {}
   }
+  function escapeHtmlText(value) {
+    return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function highlight(el, query) {
+    if (!el) return;
+    if (el.getAttribute("data-orig") === null) el.setAttribute("data-orig", el.textContent);
+    var text = el.getAttribute("data-orig");
+    if (!query) { el.textContent = text; return; }
+    var lower = text.toLowerCase();
+    var first = lower.indexOf(query);
+    if (first === -1) { el.textContent = text; return; }
+    var out = "";
+    var pos = 0;
+    var idx = first;
+    while (idx !== -1) {
+      out += escapeHtmlText(text.slice(pos, idx)) + "<mark>" + escapeHtmlText(text.slice(idx, idx + query.length)) + "</mark>";
+      pos = idx + query.length;
+      idx = lower.indexOf(query, pos);
+    }
+    out += escapeHtmlText(text.slice(pos));
+    el.innerHTML = out;
+  }
   function apply() {
     var visible = 0;
     cards.forEach(function (card) {
@@ -819,6 +1100,8 @@ const SCRIPT = `(function () {
         (!state.retry || Number(card.getAttribute("data-attempts")) > 1) &&
         (!state.query || hay.indexOf(state.query) !== -1);
       if (ok) { card.removeAttribute("hidden"); visible += 1; } else { card.setAttribute("hidden", ""); }
+      highlight(card.querySelector(".pr-file"), ok ? state.query : "");
+      highlight(card.querySelector(".pr-summary"), ok ? state.query : "");
     });
     if (shown) shown.textContent = "Showing " + visible + " of " + cards.length;
     if (empty) {
@@ -830,6 +1113,8 @@ const SCRIPT = `(function () {
     cards.slice().sort(function (a, b) {
       if (state.sort === "file") return a.getAttribute("data-file").localeCompare(b.getAttribute("data-file"));
       if (state.sort === "pr") return Number(a.getAttribute("data-pr")) - Number(b.getAttribute("data-pr"));
+      if (state.sort === "cost") return (Number(b.getAttribute("data-cost")) || 0) - (Number(a.getAttribute("data-cost")) || 0);
+      if (state.sort === "attempts") return (Number(b.getAttribute("data-attempts")) || 0) - (Number(a.getAttribute("data-attempts")) || 0);
       return Number(a.getAttribute("data-order")) - Number(b.getAttribute("data-order"));
     }).forEach(function (card) { list.appendChild(card); });
   }
@@ -965,18 +1250,78 @@ const SCRIPT = `(function () {
       navigator.clipboard.writeText(text).then(done, function () {});
     }
   }
+  function flashLabel(button, label, doneText) {
+    var original = button.getAttribute("data-label") || button.textContent;
+    button.setAttribute("data-label", original);
+    button.textContent = doneText;
+    window.setTimeout(function () { button.textContent = original; }, 1400);
+  }
   Array.prototype.slice.call(document.querySelectorAll("[data-copy]")).forEach(function (button) {
     button.addEventListener("click", function () {
       copyText(button.getAttribute("data-copy"), function () {
-        var label = button.getAttribute("data-label") || button.textContent;
         button.setAttribute("data-copied", "1");
-        button.textContent = "Copied ✓";
-        window.setTimeout(function () {
-          button.removeAttribute("data-copied");
-          button.textContent = label;
-        }, 1400);
+        flashLabel(button, button.getAttribute("data-label"), "Copied ✓");
+        window.setTimeout(function () { button.removeAttribute("data-copied"); }, 1400);
       });
     });
+  });
+  var digestBtn = document.getElementById("copy-digest");
+  if (digestBtn) digestBtn.addEventListener("click", function () {
+    copyText(digestBtn.getAttribute("data-digest") || "", function () {
+      flashLabel(digestBtn, "", "Copied ✓");
+    });
+  });
+  var printBtn = document.getElementById("print-report");
+  if (printBtn) printBtn.addEventListener("click", function () { window.print(); });
+  var themeBtn = document.getElementById("theme-toggle");
+  var storedTheme = null;
+  try { storedTheme = window.localStorage.getItem("report-theme"); } catch (error) {}
+  var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  var theme = storedTheme === "dark" || storedTheme === "light" ? storedTheme : (prefersDark ? "dark" : "light");
+  function applyTheme(next) {
+    theme = next;
+    if (next === "dark") document.documentElement.setAttribute("data-theme", "dark");
+    else document.documentElement.removeAttribute("data-theme");
+    if (themeBtn) {
+      themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
+      themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
+    }
+  }
+  applyTheme(theme);
+  if (themeBtn) themeBtn.addEventListener("click", function () {
+    var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(next);
+    try { window.localStorage.setItem("report-theme", next); } catch (error) {}
+  });
+  window.addEventListener("beforeprint", function () { document.documentElement.removeAttribute("data-theme"); });
+  window.addEventListener("afterprint", function () { applyTheme(theme); });
+  document.addEventListener("keydown", function (event) {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    var target = event.target;
+    var tag = target && target.tagName ? target.tagName.toLowerCase() : "";
+    var typing = tag === "input" || tag === "textarea" || tag === "select" || (target && target.isContentEditable);
+    var key = event.key;
+    if (key === "Escape") {
+      if (sortBtn && sortMenu && !sortMenu.hasAttribute("hidden")) { closeSort(); sortBtn.focus(); return; }
+      if (search && document.activeElement === search) {
+        if (search.value) { search.value = ""; state.query = ""; apply(); syncUrl(); } else { search.blur(); }
+      }
+      return;
+    }
+    if (typing) return;
+    if (key === "/") {
+      event.preventDefault();
+      if (search) search.focus();
+      return;
+    }
+    if (key === "p" || key === "P") {
+      var prSec = document.getElementById("pull-requests");
+      if (prSec) prSec.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" });
+      return;
+    }
+    if (key === "t" || key === "T") {
+      window.scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" });
+    }
   });
   var winEl = document.querySelector(".window");
   if (winEl && winEl.getAttribute("data-start") && winEl.getAttribute("data-end") && window.Intl) {
@@ -1021,6 +1366,8 @@ function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
   const cards = statCards(facts, unit);
   const meta = metaHtml(facts);
   const attention = attentionHtml(facts);
+  const digest = buildDigest(project, facts, unit);
+  const actions = `<div class="report-actions"><button type="button" class="chip" id="copy-digest" data-digest="${esc(digest)}">Copy summary for Slack</button><button type="button" class="chip" id="print-report">Print / PDF</button><button type="button" class="chip" id="theme-toggle" aria-pressed="false">Dark mode</button></div>\n`;
   const sections = reportSections({ facts, summary, scariest, unit });
   const toc = tocNav(sections);
   const body = sections.map(sectionHtml).join("\n");
@@ -1045,10 +1392,11 @@ ${winHtml}<h1>${heading}<span class="accent" aria-hidden="true">.</span></h1>
 <div class="stats">
 ${cards}
 </div>
-${meta}${attention}${toc}
+${meta}${attention}${actions}${toc}
 ${body}
 <footer>
-${footerLinksHtml(facts, project)}<p>${FOOTER}</p>
+${footerLinksHtml(facts, project)}<p class="shortcuts">Shortcuts: <kbd>/</kbd> search · <kbd>p</kbd> pull requests · <kbd>t</kbd> top</p>
+<p>${FOOTER}</p>
 <p>Generated ${esc(generatedAt)}</p>
 </footer>
 </main>

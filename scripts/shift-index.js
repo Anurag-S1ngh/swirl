@@ -1,0 +1,196 @@
+#!/usr/bin/env node
+/**
+ * Builds runs/index.html: a history page listing every committed shift report.
+ * Reads runs/*.report.md (numbers) and the matching .jsonl (time window, finished/stopped).
+ * Run with: npm run index
+ */
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const RUNS = join(ROOT, "runs");
+const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ESCAPES[ch]);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function stamp(iso) {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${hh}:${mm}`;
+}
+
+function parseStats(line) {
+  const text = line.replace(/\*\*/g, "");
+  const num = (re) => {
+    const m = re.exec(text);
+    return m ? Number(m[1]) : 0;
+  };
+  const fixed = /(\d+) of (\d+)/.exec(text);
+  const cost = /\$[\d.]+/.exec(text);
+  const duration = /^(.+?) · /.exec(text);
+  return {
+    duration: duration ? duration[1] : "",
+    fixed: fixed ? Number(fixed[1]) : 0,
+    total: fixed ? Number(fixed[2]) : 0,
+    skipped: num(/(\d+) skipped/),
+    failed: num(/(\d+) failed/),
+    reverted: num(/(\d+) reverted/),
+    unfinished: num(/(\d+) unfinished/),
+    cost: cost ? cost[0] : "",
+    restarts: num(/(\d+) restarts?/)
+  };
+}
+
+function readLog(file) {
+  const empty = { startedAt: "", endedAt: "", finished: false, stopped: false, patrols: 0 };
+  if (!existsSync(file)) return empty;
+  const rows = readFileSync(file, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        return [];
+      }
+    });
+  let startedAt = "";
+  let endedAt = "";
+  let finished = false;
+  let stopped = false;
+  let patrols = 0;
+  for (const row of rows) {
+    if (typeof row.ts === "string") {
+      if (!startedAt || row.ts < startedAt) startedAt = row.ts;
+      if (!endedAt || row.ts > endedAt) endedAt = row.ts;
+    }
+    if (row.event === "shift.finished") finished = true;
+    if (row.event === "shift.stopped") stopped = true;
+    if (row.event === "patrol.checked") patrols += 1;
+  }
+  return { startedAt, endedAt, finished, stopped, patrols };
+}
+
+function readShift(mdFile) {
+  const md = readFileSync(join(RUNS, mdFile), "utf8");
+  const lines = md.split("\n");
+  const [name, shiftId] = lines[0].replace(/^# /, "").split(" morning report — ");
+  const statsLine = lines.find((line) => line.startsWith("**")) ?? "";
+  const base = mdFile.replace(".report.md", "");
+  const log = readLog(join(RUNS, `${base}.jsonl`));
+  return {
+    name: name ?? "Shift",
+    shiftId: shiftId ?? base,
+    stats: parseStats(statsLine),
+    htmlFile: `${base}.report.html`,
+    mdFile,
+    window: log.startedAt && log.endedAt ? `${stamp(log.startedAt)} → ${stamp(log.endedAt)} UTC` : "",
+    startedAt: log.startedAt,
+    finished: log.finished,
+    stopped: log.stopped
+  };
+}
+
+const badge = (text, tone) => `<span class="pill ${tone}">${escapeHtml(text)}</span>`;
+
+function shiftPills(s) {
+  const pills = [badge(`${s.fixed} of ${s.total} fixed`, "pill-green")];
+  if (s.skipped) pills.push(badge(`${s.skipped} skipped`, "pill-yellow"));
+  if (s.failed) pills.push(badge(`${s.failed} failed`, "pill-coral"));
+  if (s.reverted) pills.push(badge(`${s.reverted} reverted`, "pill-lilac"));
+  if (s.unfinished) pills.push(badge(`${s.unfinished} unfinished`, "pill-stone"));
+  pills.push(badge(`${s.cost} estimated`, "pill-mint"));
+  if (s.restarts) pills.push(badge(plural(s.restarts, "restart"), "pill-stone"));
+  return pills.join("");
+}
+
+function shiftCard(shift, latest) {
+  const s = shift.stats;
+  const early = shift.stopped && !shift.finished;
+  const state = badge(early ? "stopped early" : "complete", early ? "pill-coral" : "pill-green");
+  const latestHtml = latest ? badge("latest", "pill-ink") : "";
+  return `<li class="shift">
+<div class="shift-head">${state}${latestHtml}<span class="shift-when">${escapeHtml(shift.window)}</span><span class="shift-dur">${escapeHtml(s.duration)}</span></div>
+<p class="shift-id">${escapeHtml(shift.shiftId)}</p>
+<div class="shift-pills">${shiftPills(s)}</div>
+<div class="shift-links"><a class="open" href="${escapeHtml(shift.htmlFile)}">Open report →</a><a href="${escapeHtml(shift.mdFile)}">Markdown</a></div>
+</li>`;
+}
+
+const STYLE = `
+:root { color-scheme: light; --paper: #f7f5ef; --card: #ffffff; --ink: #1f1d1a; --muted: #6b665d; --line: #e8e3d8; --soft: #f4f1ea; }
+* { box-sizing: border-box; }
+body { margin: 0; background: radial-gradient(900px 420px at 100% -8%, #e9f1ff 0%, rgba(233, 241, 255, 0) 62%), radial-gradient(700px 380px at -8% 18%, #fff3d6 0%, rgba(255, 243, 214, 0) 60%), var(--paper); color: var(--ink); font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 860px; margin: 0 auto; padding: 64px 24px 72px; }
+h1 { margin: 0; font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Segoe UI", system-ui, sans-serif; font-size: clamp(36px, 5.8vw, 54px); font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+h1 .accent { color: #f0552d; }
+.sub { margin: 14px 0 28px; color: var(--muted); font-size: 15px; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
+.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.shift { background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 20px 22px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
+.shift-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.shift-when { font-size: 13px; font-weight: 600; color: #3f3b34; font-variant-numeric: tabular-nums; }
+.shift-dur { font-size: 12px; color: var(--muted); margin-left: auto; font-weight: 600; }
+.shift-id { margin: 0 0 12px; font-size: 12px; color: #8a8579; overflow-wrap: anywhere; }
+.shift-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1.4; background: var(--soft); color: #3f3b34; white-space: nowrap; }
+.pill-green { background: #e2f6ec; color: #0b5e3a; }
+.pill-yellow { background: #fff3d1; color: #6b4a00; }
+.pill-coral { background: #ffe9e1; color: #8a2a10; }
+.pill-lilac { background: #ede8ff; color: #4f3bb0; }
+.pill-mint { background: #e6f4ec; color: #2f6b55; }
+.pill-stone { background: var(--soft); color: #555149; }
+.pill-ink { background: var(--ink); color: #fff; }
+.shift-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 12.5px; }
+.shift-links a { color: #1d4ed8; text-decoration-thickness: 1px; text-underline-offset: 2px; font-weight: 600; }
+.shift-links a.open { display: inline-flex; align-items: center; padding: 7px 14px; border-radius: 999px; background: var(--ink); color: #fff; text-decoration: none; }
+.shift-links a:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; border-radius: 8px; }
+footer { margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+@media (max-width: 600px) {
+  main { padding: 36px 16px 52px; }
+  .shift { padding: 18px 16px; border-radius: 20px; }
+  .shift-dur { margin-left: 0; }
+}
+`.trim();
+
+function renderIndex(shifts, projectName) {
+  const sorted = shifts.slice().sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+  const latestId = sorted.length ? sorted[0].shiftId : "";
+  const cards = sorted.map((s) => shiftCard(s, s.shiftId === latestId)).join("\n");
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(projectName)} — all shifts</title>
+<style>
+${STYLE}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>${escapeHtml(projectName)} shift history<span class="accent">.</span></h1>
+<p class="sub">Every committed morning report in <code>runs/</code>, newest first.</p>
+</header>
+<ol class="list">
+${cards}
+</ol>
+<footer>Generated from runs/*.report.md by scripts/shift-index.js.</footer>
+</main>
+</body>
+</html>
+`;
+}
+
+const files = readdirSync(RUNS).filter((f) => f.endsWith(".report.md")).sort();
+const shifts = files.map(readShift);
+const projectName = shifts.length ? shifts[0].name : "Shift";
+writeFileSync(join(RUNS, "index.html"), renderIndex(shifts, projectName));
+console.log(`runs/index.html — ${plural(shifts.length, "shift")}`);

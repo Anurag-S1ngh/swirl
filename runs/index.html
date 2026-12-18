@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swirl — all shifts</title>
+<style>
+:root { color-scheme: light; --paper: #f7f5ef; --card: #ffffff; --ink: #1f1d1a; --muted: #6b665d; --line: #e8e3d8; --soft: #f4f1ea; }
+* { box-sizing: border-box; }
+body { margin: 0; background: radial-gradient(900px 420px at 100% -8%, #e9f1ff 0%, rgba(233, 241, 255, 0) 62%), radial-gradient(700px 380px at -8% 18%, #fff3d6 0%, rgba(255, 243, 214, 0) 60%), var(--paper); color: var(--ink); font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 860px; margin: 0 auto; padding: 64px 24px 72px; }
+h1 { margin: 0; font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Segoe UI", system-ui, sans-serif; font-size: clamp(36px, 5.8vw, 54px); font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+h1 .accent { color: #f0552d; }
+.sub { margin: 14px 0 28px; color: var(--muted); font-size: 15px; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
+.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.shift { background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 20px 22px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
+.shift-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.shift-when { font-size: 13px; font-weight: 600; color: #3f3b34; font-variant-numeric: tabular-nums; }
+.shift-dur { font-size: 12px; color: var(--muted); margin-left: auto; font-weight: 600; }
+.shift-id { margin: 0 0 12px; font-size: 12px; color: #8a8579; overflow-wrap: anywhere; }
+.shift-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1.4; background: var(--soft); color: #3f3b34; white-space: nowrap; }
+.pill-green { background: #e2f6ec; color: #0b5e3a; }
+.pill-yellow { background: #fff3d1; color: #6b4a00; }
+.pill-coral { background: #ffe9e1; color: #8a2a10; }
+.pill-lilac { background: #ede8ff; color: #4f3bb0; }
+.pill-mint { background: #e6f4ec; color: #2f6b55; }
+.pill-stone { background: var(--soft); color: #555149; }
+.pill-ink { background: var(--ink); color: #fff; }
+.shift-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 12.5px; }
+.shift-links a { color: #1d4ed8; text-decoration-thickness: 1px; text-underline-offset: 2px; font-weight: 600; }
+.shift-links a.open { display: inline-flex; align-items: center; padding: 7px 14px; border-radius: 999px; background: var(--ink); color: #fff; text-decoration: none; }
+.shift-links a:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; border-radius: 8px; }
+footer { margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+@media (max-width: 600px) {
+  main { padding: 36px 16px 52px; }
+  .shift { padding: 18px 16px; border-radius: 20px; }
+  .shift-dur { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Swirl shift history<span class="accent">.</span></h1>
+<p class="sub">Every committed morning report in <code>runs/</code>, newest first.</p>
+</header>
+<ol class="list">
+<li class="shift">
+<div class="shift-head"><span class="pill pill-green">complete</span><span class="pill pill-ink">latest</span><span class="shift-when">17 Dec, 18:38 → 18 Dec, 01:09 UTC</span><span class="shift-dur">6h 30m</span></div>
+<p class="shift-id">shift-2026-12-17T18-38-44-365Z-ad3788ca</p>
+<div class="shift-pills"><span class="pill pill-green">31 of 31 fixed</span><span class="pill pill-mint">$4.09 estimated</span></div>
+<div class="shift-links"><a class="open" href="shift-2026-12-17T18-38-44-365Z-ad3788ca.report.html">Open report →</a><a href="shift-2026-12-17T18-38-44-365Z-ad3788ca.report.md">Markdown</a></div>
+</li>
+<li class="shift">
+<div class="shift-head"><span class="pill pill-coral">stopped early</span><span class="shift-when">17 Dec, 16:05 → 17 Dec, 18:38 UTC</span><span class="shift-dur">2h 28m</span></div>
+<p class="shift-id">shift-2026-12-17T16-05-49-060Z-1f19ade1</p>
+<div class="shift-pills"><span class="pill pill-green">23 of 31 fixed</span><span class="pill pill-yellow">2 skipped</span><span class="pill pill-coral">3 failed</span><span class="pill pill-stone">3 unfinished</span><span class="pill pill-mint">$4.69 estimated</span><span class="pill pill-stone">3 restarts</span></div>
+<div class="shift-links"><a class="open" href="shift-2026-12-17T16-05-49-060Z-1f19ade1.report.html">Open report →</a><a href="shift-2026-12-17T16-05-49-060Z-1f19ade1.report.md">Markdown</a></div>
+</li>
+</ol>
+<footer>Generated from runs/*.report.md by scripts/shift-index.js.</footer>
+</main>
+</body>
+</html>
