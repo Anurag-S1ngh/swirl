@@ -25,9 +25,16 @@ p { margin: 0; }
 .prose { white-space: pre-line; }
 .scariest { border-left: 3px solid #b4452f; padding-left: 12px; font-weight: 550; }
 .table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-th { text-align: left; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #6b665c; font-weight: 600; padding: 0 10px 8px 4px; border-bottom: 1px solid #ddd9cf; white-space: nowrap; }
-td { vertical-align: top; padding: 10px 10px 10px 4px; border-bottom: 1px solid #efede6; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+th { text-align: left; font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: #6b665c; font-weight: 600; padding: 0 6px 8px 4px; border-bottom: 1px solid #ddd9cf; white-space: nowrap; }
+td { vertical-align: top; padding: 10px 10px 10px 4px; border-bottom: 1px solid #efede6; overflow-wrap: anywhere; }
+td code { font-size: 11px; overflow-wrap: anywhere; }
+th:nth-child(1), td:nth-child(1) { width: 22%; }
+th:nth-child(2), td:nth-child(2) { width: 17%; }
+th:nth-child(3), td:nth-child(3) { width: 9%; }
+th:nth-child(4), td:nth-child(4) { width: 11%; }
+th:nth-child(5), td:nth-child(5) { width: 33%; }
+th:nth-child(6), td:nth-child(6) { width: 8%; }
 tr:last-child td { border-bottom: 0; }
 .file { display: block; color: #4c483f; font-size: 12.5px; word-break: break-word; }
 .loc { color: #4c483f; font-size: 13px; word-break: break-word; }
