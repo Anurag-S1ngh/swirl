@@ -8,6 +8,22 @@ Swirl reads those findings, fixes them one at a time with [Tirion](https://githu
 
 Target in this repo: a fork of [uptime-kuma](https://github.com/louislam/uptime-kuma) — [`Anurag-S1ngh/uptime-kuma`](https://github.com/Anurag-S1ngh/uptime-kuma) (31 swallowed-error findings in `server/`).
 
+## Results
+
+One unattended **6h 30m** shift (17 Dec 18:38 → 18 Dec 01:09 UTC), started and left alone — no restarts needed:
+
+| | |
+| --- | --- |
+| Findings fixed | **31 of 31** (0 skipped, 0 failed) |
+| Draft PRs | **31** on [`Anurag-S1ngh/uptime-kuma`](https://github.com/Anurag-S1ngh/uptime-kuma/pulls?q=is%3Apr+is%3Aopen+is%3Adraft) — each with the finding gone, 0 new issues and the quality gate passing |
+| Estimated cost | **$4.09** (cap $40) |
+| Patrol | every 30 min once the queue was done; 0 new findings |
+| Run log | [`runs/shift-2026-12-17T18-38-44-365Z-ad3788ca.jsonl`](runs/shift-2026-12-17T18-38-44-365Z-ad3788ca.jsonl) · [morning report](runs/shift-2026-12-17T18-38-44-365Z-ad3788ca.report.md) · [HTML](runs/shift-2026-12-17T18-38-44-365Z-ad3788ca.report.html) |
+
+The shift's queue was the 8 findings still without a PR from the earlier test shift (the 3 it had not reached plus 5 it had failed or skipped). It then stayed on patrol; patrol found the 23 findings that already had open PRs (SonarQube still reports them on `master`, because nothing is merged) and re-fixed and re-verified them, which is why the report lists all 31 PRs. Patrol now skips findings that already have an open draft PR.
+
+An earlier **2h 33m** test shift is also in `runs/` (`shift-2026-12-17T16-05-49-060Z-1f19ade1.*`): it opened 23 PRs, survived **3 real `kill -9`s** — each time the supervisor restarted the process and the shift resumed mid-step from the checkpointed workflow — and was stopped by the operator before the queue was finished.
+
 ## The crew
 
 ```mermaid
