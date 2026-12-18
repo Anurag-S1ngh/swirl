@@ -308,27 +308,26 @@ function prLink(url) {
 
 const STRATEGY_TONES = { "log-and-continue": "pill-green", "log-and-rethrow": "pill-coral", await: "pill-blue", refactored: "pill-green", "needs-human": "pill-yellow" };
 
-function prRow(pr) {
+function prItem(pr) {
   const esc = escapeHtml;
   const loc = location(pr) || pr.key;
   const strategy = pr.strategy || "—";
   const strategyTone = STRATEGY_TONES[strategy] ?? "pill-stone";
-  const attempts = Number(pr.attempts) > 1 ? "num num-multi" : "num";
-  const cells = [
-    `<td><code>${esc(pr.key)}</code><span class="file">${esc(loc)}</span></td>`,
-    `<td><code>${esc(pr.rule || "—")}</code></td>`,
-    `<td><span class="${attempts}">${esc(pr.attempts)}</span></td>`,
-    `<td><span class="pill ${strategyTone}">${esc(strategy)}</span></td>`,
-    `<td>${esc(pr.summary || "—")}</td>`,
-    `<td>${prLink(pr.url)}</td>`
-  ];
-  return `<tr>\n${cells.join("\n")}\n</tr>`;
+  const count = Number(pr.attempts);
+  const attemptTone = count > 1 ? "pill-yellow" : "pill-stone";
+  const attempts = `${esc(pr.attempts)} attempt${count === 1 ? "" : "s"}`;
+  return `<li class="pr">
+<span class="pr-num">${prLink(pr.url)}</span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">${esc(loc)}</span><span class="pr-tags"><code class="pr-rule">${esc(pr.rule || "—")}</code><span class="pill ${attemptTone}">${attempts}</span><span class="pill ${strategyTone}">${esc(strategy)}</span></span></div>
+<p class="pr-summary">${esc(pr.summary || "—")}</p>
+<code class="pr-key">${esc(pr.key)}</code>
+</div>
+</li>`;
 }
 
-function prTable(prs) {
-  const rows = prs.map(prRow).join("\n");
-  const head = "<thead><tr><th>Finding</th><th>Rule</th><th>Attempts</th><th>Strategy</th><th>Summary</th><th>PR</th></tr></thead>";
-  return `<div class="table-wrap"><table>\n${head}\n<tbody>\n${rows}\n</tbody></table></div>`;
+function prList(prs) {
+  return `<ol class="pr-list">\n${prs.map(prItem).join("\n")}\n</ol>`;
 }
 
 function itemLocHtml(loc) {
@@ -430,32 +429,28 @@ p { margin: 0; }
 .prose { font-family: var(--font-display); font-size: clamp(19px, 2.4vw, 24px); line-height: 1.35; font-weight: 700; letter-spacing: -.015em; color: var(--ink); white-space: pre-line; }
 .scariest { border-left: 4px solid var(--coral); border-radius: 4px 14px 14px 4px; background: #fff4ee; padding: 12px 16px; font-weight: 550; font-size: 15px; line-height: 1.55; }
 
-.table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
-thead th { text-align: left; font-size: 10px; letter-spacing: .09em; text-transform: uppercase; color: #777164; font-weight: 700; padding: 0 10px 10px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-tbody td { vertical-align: top; padding: 13px 10px 13px 4px; border-bottom: 1px solid #f0ece3; overflow-wrap: anywhere; }
-tbody tr:last-child td { border-bottom: 0; }
-th:nth-child(1), td:nth-child(1) { width: 21%; }
-th:nth-child(2), td:nth-child(2) { width: 18%; }
-th:nth-child(3), td:nth-child(3) { width: 9%; }
-th:nth-child(4), td:nth-child(4) { width: 12%; }
-th:nth-child(5), td:nth-child(5) { width: 31%; }
-th:nth-child(6), td:nth-child(6) { width: 9%; }
-tbody td code { display: inline-block; max-width: 100%; font-size: 11px; line-height: 1.5; background: var(--soft); border-radius: 7px; padding: 2px 5px; color: #3f3b34; white-space: normal; overflow-wrap: anywhere; }
-.file { display: block; margin-top: 6px; color: var(--muted); font-size: 12.5px; line-height: 1.45; word-break: break-word; }
+.pr-list { margin: 0; padding: 0; list-style: none; }
+.pr { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 14px; padding: 18px 2px; border-top: 1px solid #f0ece3; }
+.pr:first-child { border-top: 0; padding-top: 2px; }
+.pr:last-child { padding-bottom: 2px; }
+.pr-num a { display: inline-flex; align-items: center; justify-content: center; min-width: 48px; padding: 6px 10px; border-radius: 999px; border: 1.5px solid var(--ink); color: var(--ink); font-weight: 700; font-size: 12.5px; text-decoration: none; line-height: 1.2; white-space: nowrap; transition: background-color .18s ease, color .18s ease; }
+.pr-num a:hover { background: var(--ink); color: #fff; }
+.pr-num .url { display: inline-block; max-width: 64px; }
+.pr-body { display: grid; gap: 8px; min-width: 0; }
+.pr-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.pr-file { font-weight: 650; font-size: 14.5px; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+.pr-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pr-rule { display: inline-block; font-size: 11px; line-height: 1.5; background: var(--soft); border-radius: 7px; padding: 2px 6px; color: #3f3b34; }
+.pr-summary { color: #3f3b34; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.pr-key { justify-self: start; display: inline-block; font-size: 10.5px; line-height: 1.5; color: #8a8579; background: #faf8f3; border: 1px solid #f0ece3; border-radius: 7px; padding: 1px 6px; }
 .loc { color: var(--muted); font-size: 13px; word-break: break-word; }
 .muted { color: #8a8579; }
-.num { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 9px; background: var(--soft); font-weight: 700; font-size: 12px; color: #3f3b34; }
-.num-multi { background: #fff3d1; color: #6b4a00; }
-.pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.4; background: var(--soft); color: #3f3b34; overflow-wrap: anywhere; }
+.pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.4; background: var(--soft); color: #3f3b34; white-space: nowrap; }
 .pill-green { background: #e2f6ec; color: #0b5e3a; }
 .pill-blue { background: #e9f1ff; color: #17408f; }
 .pill-coral { background: #ffe9e1; color: #8a2a10; }
 .pill-yellow { background: #fff3d1; color: #6b4a00; }
 .pill-stone { background: var(--soft); color: #4a463e; }
-td:last-child a { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; padding: 5px 8px; white-space: nowrap; border-radius: 999px; border: 1.5px solid var(--ink); color: var(--ink); font-weight: 700; font-size: 12px; text-decoration: none; line-height: 1.2; transition: background-color .18s ease, color .18s ease; }
-td:last-child a:hover { background: var(--ink); color: #fff; }
-
 .items, .log { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .items li { display: grid; gap: 4px; padding: 13px 15px; border-radius: 16px; background: #faf8f3; border: 1px solid #f0ece3; }
 .items li code { background: #fff; border: 1px solid var(--line); border-radius: 7px; padding: 1px 6px; font-size: 11px; }
@@ -475,22 +470,8 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
   .stat { min-height: 100px; padding: 13px 14px 12px; border-radius: 20px; }
   .stat-value { font-size: 22px; }
   section { padding: 18px 16px 20px; border-radius: 22px; }
-  .table-wrap { overflow: visible; }
-  table, tbody, tr, td { display: block; width: 100%; }
-  thead { display: none; }
-  th:nth-child(n), td:nth-child(n) { width: auto; }
-  tbody tr { border: 1px solid var(--line); border-radius: 18px; background: #fbfaf7; padding: 13px 14px; margin: 0 0 10px; }
-  tbody tr:last-child { margin-bottom: 0; }
-  tbody td { border: 0; padding: 5px 0; }
-  tbody td::before { display: block; margin-bottom: 3px; font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #777164; }
-  tbody td:nth-child(1)::before { content: "Finding"; }
-  tbody td:nth-child(2)::before { content: "Rule"; }
-  tbody td:nth-child(3)::before { content: "Attempts"; }
-  tbody td:nth-child(4)::before { content: "Strategy"; }
-  tbody td:nth-child(5)::before { content: "Summary"; }
-  tbody td:nth-child(6)::before { content: "PR"; }
-  tbody td:last-child { padding-top: 8px; }
-  tbody td:last-child a { padding: 8px 14px; }
+  .pr { grid-template-columns: 1fr; gap: 8px; padding: 16px 0; }
+  .pr-num a { padding: 7px 12px; }
   .log li { grid-template-columns: 1fr; gap: 6px; }
   .log time { justify-self: start; }
 }
@@ -537,7 +518,7 @@ function htmlSections({ facts, summary, scariest }) {
   const esc = escapeHtml;
   const sections = [section("Summary", `<p class="prose">${esc(summary)}</p>`, "sec-summary")];
   if (scariest) sections.push(section("Scariest find", `<p class="scariest">${esc(scariest)}</p>`, "sec-scariest"));
-  if (facts.prs.length) sections.push(section("Pull requests", prTable(facts.prs), "sec-prs"));
+  if (facts.prs.length) sections.push(section("Pull requests", prList(facts.prs), "sec-prs"));
   for (const [title, key] of LIST_SECTIONS) {
     if (facts[key].length) sections.push(section(title, itemList(facts[key]), `sec-${key}`));
   }

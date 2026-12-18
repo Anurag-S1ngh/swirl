@@ -322,7 +322,7 @@ test("markdown layout: title, stats line, sections and footer; target unit and s
   assert.ok(out.html.includes("Rolled back on failing tests"));
 });
 
-test("HTML is a single self-contained light page with inline styles, stat cards and a PR table", () => {
+test("HTML is a single self-contained light page with inline styles, stat cards and a PR list", () => {
   const { html } = build();
   assert.ok(html.startsWith("<!doctype html>"));
   assert.ok(html.includes("<style>"));
@@ -334,9 +334,12 @@ test("HTML is a single self-contained light page with inline styles, stat cards 
   assert.equal(html.includes("url("), false);
   assert.ok(html.includes('<div class="stats">'));
   assert.ok(html.includes('<div class="stat">'));
-  assert.ok(html.includes("<table>"));
-  assert.ok(html.includes("<th>Attempts</th>"));
-  assert.ok(html.includes("<td>Logs the error and rethrows</td>"));
+  assert.ok(html.includes('<ol class="pr-list">'));
+  assert.equal(html.match(/<li class="pr">/g).length, 2);
+  assert.ok(html.includes('<p class="pr-summary">Logs the error and rethrows</p>'));
+  assert.ok(html.includes('<span class="pr-file">server/auth/login.js:10</span>'));
+  assert.ok(html.includes("1 attempt"));
+  assert.ok(html.includes("2 attempts"));
   assert.ok(html.includes("<p>All numbers from the shift ledger; only the summary prose is model-written.</p>"));
   assert.ok(html.includes("Generated 2026-12-17T08:00:00.000Z"));
   assert.ok(html.trimEnd().endsWith("</html>"));

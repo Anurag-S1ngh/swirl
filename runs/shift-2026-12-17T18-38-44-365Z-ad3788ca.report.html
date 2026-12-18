@@ -70,32 +70,28 @@ p { margin: 0; }
 .prose { font-family: var(--font-display); font-size: clamp(19px, 2.4vw, 24px); line-height: 1.35; font-weight: 700; letter-spacing: -.015em; color: var(--ink); white-space: pre-line; }
 .scariest { border-left: 4px solid var(--coral); border-radius: 4px 14px 14px 4px; background: #fff4ee; padding: 12px 16px; font-weight: 550; font-size: 15px; line-height: 1.55; }
 
-.table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
-thead th { text-align: left; font-size: 10px; letter-spacing: .09em; text-transform: uppercase; color: #777164; font-weight: 700; padding: 0 10px 10px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-tbody td { vertical-align: top; padding: 13px 10px 13px 4px; border-bottom: 1px solid #f0ece3; overflow-wrap: anywhere; }
-tbody tr:last-child td { border-bottom: 0; }
-th:nth-child(1), td:nth-child(1) { width: 21%; }
-th:nth-child(2), td:nth-child(2) { width: 18%; }
-th:nth-child(3), td:nth-child(3) { width: 9%; }
-th:nth-child(4), td:nth-child(4) { width: 12%; }
-th:nth-child(5), td:nth-child(5) { width: 31%; }
-th:nth-child(6), td:nth-child(6) { width: 9%; }
-tbody td code { display: inline-block; max-width: 100%; font-size: 11px; line-height: 1.5; background: var(--soft); border-radius: 7px; padding: 2px 5px; color: #3f3b34; white-space: normal; overflow-wrap: anywhere; }
-.file { display: block; margin-top: 6px; color: var(--muted); font-size: 12.5px; line-height: 1.45; word-break: break-word; }
+.pr-list { margin: 0; padding: 0; list-style: none; }
+.pr { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 14px; padding: 18px 2px; border-top: 1px solid #f0ece3; }
+.pr:first-child { border-top: 0; padding-top: 2px; }
+.pr:last-child { padding-bottom: 2px; }
+.pr-num a { display: inline-flex; align-items: center; justify-content: center; min-width: 48px; padding: 6px 10px; border-radius: 999px; border: 1.5px solid var(--ink); color: var(--ink); font-weight: 700; font-size: 12.5px; text-decoration: none; line-height: 1.2; white-space: nowrap; transition: background-color .18s ease, color .18s ease; }
+.pr-num a:hover { background: var(--ink); color: #fff; }
+.pr-num .url { display: inline-block; max-width: 64px; }
+.pr-body { display: grid; gap: 8px; min-width: 0; }
+.pr-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.pr-file { font-weight: 650; font-size: 14.5px; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+.pr-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pr-rule { display: inline-block; font-size: 11px; line-height: 1.5; background: var(--soft); border-radius: 7px; padding: 2px 6px; color: #3f3b34; }
+.pr-summary { color: #3f3b34; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.pr-key { justify-self: start; display: inline-block; font-size: 10.5px; line-height: 1.5; color: #8a8579; background: #faf8f3; border: 1px solid #f0ece3; border-radius: 7px; padding: 1px 6px; }
 .loc { color: var(--muted); font-size: 13px; word-break: break-word; }
 .muted { color: #8a8579; }
-.num { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 9px; background: var(--soft); font-weight: 700; font-size: 12px; color: #3f3b34; }
-.num-multi { background: #fff3d1; color: #6b4a00; }
-.pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.4; background: var(--soft); color: #3f3b34; overflow-wrap: anywhere; }
+.pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.4; background: var(--soft); color: #3f3b34; white-space: nowrap; }
 .pill-green { background: #e2f6ec; color: #0b5e3a; }
 .pill-blue { background: #e9f1ff; color: #17408f; }
 .pill-coral { background: #ffe9e1; color: #8a2a10; }
 .pill-yellow { background: #fff3d1; color: #6b4a00; }
 .pill-stone { background: var(--soft); color: #4a463e; }
-td:last-child a { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; padding: 5px 8px; white-space: nowrap; border-radius: 999px; border: 1.5px solid var(--ink); color: var(--ink); font-weight: 700; font-size: 12px; text-decoration: none; line-height: 1.2; transition: background-color .18s ease, color .18s ease; }
-td:last-child a:hover { background: var(--ink); color: #fff; }
-
 .items, .log { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .items li { display: grid; gap: 4px; padding: 13px 15px; border-radius: 16px; background: #faf8f3; border: 1px solid #f0ece3; }
 .items li code { background: #fff; border: 1px solid var(--line); border-radius: 7px; padding: 1px 6px; font-size: 11px; }
@@ -115,22 +111,8 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
   .stat { min-height: 100px; padding: 13px 14px 12px; border-radius: 20px; }
   .stat-value { font-size: 22px; }
   section { padding: 18px 16px 20px; border-radius: 22px; }
-  .table-wrap { overflow: visible; }
-  table, tbody, tr, td { display: block; width: 100%; }
-  thead { display: none; }
-  th:nth-child(n), td:nth-child(n) { width: auto; }
-  tbody tr { border: 1px solid var(--line); border-radius: 18px; background: #fbfaf7; padding: 13px 14px; margin: 0 0 10px; }
-  tbody tr:last-child { margin-bottom: 0; }
-  tbody td { border: 0; padding: 5px 0; }
-  tbody td::before { display: block; margin-bottom: 3px; font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #777164; }
-  tbody td:nth-child(1)::before { content: "Finding"; }
-  tbody td:nth-child(2)::before { content: "Rule"; }
-  tbody td:nth-child(3)::before { content: "Attempts"; }
-  tbody td:nth-child(4)::before { content: "Strategy"; }
-  tbody td:nth-child(5)::before { content: "Summary"; }
-  tbody td:nth-child(6)::before { content: "PR"; }
-  tbody td:last-child { padding-top: 8px; }
-  tbody td:last-child a { padding: 8px 14px; }
+  .pr { grid-template-columns: 1fr; gap: 8px; padding: 16px 0; }
+  .pr-num a { padding: 7px 12px; }
   .log li { grid-template-columns: 1fr; gap: 6px; }
   .log time { justify-self: start; }
 }
@@ -201,258 +183,256 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
 </section>
 <section class="sec-prs">
 <h2>Pull requests</h2>
-<div class="table-wrap"><table>
-<thead><tr><th>Finding</th><th>Rule</th><th>Attempts</th><th>Strategy</th><th>Summary</th><th>PR</th></tr></thead>
-<tbody>
-<tr>
-<td><code>AaKEZ_QI8317JwBQXsFW</code><span class="file">server/model/status_page.js:589</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log a warning with status page ID and error in getMaintenanceList&#39;s catch block while still returning an empty list.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/24" rel="noopener noreferrer">#24</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_TX8317JwBQXsNo</code><span class="file">server/better-auth.ts:330</span></td>
-<td><code>typescript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log the swallowed API-key getSession error at debug level in getSessionFromHeaders while still returning null.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/25" rel="noopener noreferrer">#25</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_S98317JwBQXsMp</code><span class="file">server/database.js:208</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>getCurrentGitBranch now logs a warning with the error message before returning the empty-string fallback, keeping existing behaviour.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/26" rel="noopener noreferrer">#26</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Ta8317JwBQXsNq</code><span class="file">server/monitor-stats.ts:212</span></td>
-<td><code>typescript:S6544</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-blue">await</span></td>
-<td>Replaced the Promise truthiness check on refreshPromise with an explicit !== null comparison (behaviour unchanged) and added a test showing a failing single-flight refresh rejects for all callers and resets state.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/27" rel="noopener noreferrer">#27</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Sy8317JwBQXsMf</code><span class="file">server/server.js:1317</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num num-multi">2</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>checkApprise catch block now logs a warning and still replies false; the test now drives the real server over socket.io so the new line is covered.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/28" rel="noopener noreferrer">#28</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_SO8317JwBQXsKn</code><span class="file">server/util.ts:806</span></td>
-<td><code>typescript:S2486</code></td>
-<td><span class="num num-multi">2</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log a warning with the error in the innermost AbortController-unsupported catch of axiosAbortSignal (branch-free) and cover all paths of the function in tests.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/29" rel="noopener noreferrer">#29</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_SO8317JwBQXsKp</code><span class="file">server/util.ts:909</span></td>
-<td><code>typescript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>commandExists() now logs the caught error with log.debug before returning false, and a test confirms it logs and still returns false.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/30" rel="noopener noreferrer">#30</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_TE8317JwBQXsNE</code><span class="file">server/util/pm2.js:64</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-coral">log-and-rethrow</span></td>
-<td>Log the JSON parse error with context in getPM2ProcessList before rejecting, so the underlying cause is no longer lost.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/31" rel="noopener noreferrer">#31</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Qd8317JwBQXsGC</code><span class="file">server/model/monitor.js:1359</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log a warning instead of silently swallowing failures when resetting certificate sent_history in Monitor.updateTlsInfo, keeping the continue-on-error behaviour.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/1" rel="noopener noreferrer">#1</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Qd8317JwBQXsGE</code><span class="file">server/model/monitor.js:1460</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log the swallowed domain-info error in Monitor.sendDomainInfo via log.debug while keeping the best-effort continue behaviour.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/2" rel="noopener noreferrer">#2</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_QL8317JwBQXsFX</code><span class="file">server/model/domain_expiry.js:98</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log a warning with the error message when stored RDAP DNS data fails to load, then fall back to the bundled data as before.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/3" rel="noopener noreferrer">#3</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_P58317JwBQXsFD</code><span class="file">server/notification-providers/pagerduty.js:14</span></td>
-<td><code>javascript:S4822</code></td>
-<td><span class="num num-multi">2</span></td>
-<td><span class="pill pill-blue">await</span></td>
-<td>Kept the awaited postNotification calls in PagerDuty.send() and extended the test to cover the test-button, DOWN and UP paths so all changed lines are covered.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/4" rel="noopener noreferrer">#4</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_O18317JwBQXsDn</code><span class="file">server/notification-providers/pagertree.js:14</span></td>
-<td><code>javascript:S4822</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-blue">await</span></td>
-<td>Added `await` to the three `return this.postNotification(...)` calls in `PagerTree.send` so rejections reach the `catch` and `throwGeneralAxiosError`.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/5" rel="noopener noreferrer">#5</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Pz8317JwBQXsE_</code><span class="file">server/notification-providers/splunk.js:14</span></td>
-<td><code>javascript:S4822</code></td>
-<td><span class="num num-multi">2</span></td>
-<td><span class="pill pill-blue">await</span></td>
-<td>Awaited postNotification in Splunk.send so rejections reach throwGeneralAxiosError, with tests now covering all three changed branches.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/6" rel="noopener noreferrer">#6</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_P88317JwBQXsFH</code><span class="file">server/notification-providers/360messenger.js:154</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log a warning when 360messenger template parsing fails while still falling back to the original message.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/7" rel="noopener noreferrer">#7</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Pi8317JwBQXsEp</code><span class="file">server/notification-providers/discord.js:33</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log a warning when the Discord webhook avatar lookup fails while keeping the assume-avatar fallback and still sending the message.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/8" rel="noopener noreferrer">#8</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Oy8317JwBQXsDh</code><span class="file">server/notification-providers/fluxer.js:24</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log a warning via log.warn when the Fluxer webhook avatar check fails, keeping the assume-avatar fallback.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/9" rel="noopener noreferrer">#9</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Pv8317JwBQXsE7</code><span class="file">server/notification-providers/nostr.js:48</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log the initial relay publish failure via log.debug before attempting auth, keeping the existing continue behaviour.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/10" rel="noopener noreferrer">#10</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Qz8317JwBQXsG3</code><span class="file">server/monitor-types/globalping.js:478</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>The empty catch in handleTLSInfo now logs a warning with the monitor id and error message, and continues storing the new TLS info as before.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/11" rel="noopener noreferrer">#11</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Rt8317JwBQXsJP</code><span class="file">server/uptime-kuma-server.ts:204</span></td>
-<td><code>typescript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Include the caught URL parse error message in the existing log.error for invalid WebSocket origins, keeping the rejection behaviour unchanged.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/12" rel="noopener noreferrer">#12</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Rt8317JwBQXsJQ</code><span class="file">server/uptime-kuma-server.ts:234</span></td>
-<td><code>typescript:S2486</code></td>
-<td><span class="num num-multi">2</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>The screenshots auth middleware logs a warning with the error text via String(e) before returning 401, with no extra branch left uncovered.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/13" rel="noopener noreferrer">#13</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Rt8317JwBQXsJS</code><span class="file">server/uptime-kuma-server.ts:479</span></td>
-<td><code>typescript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Included the caught error message in the existing debug log in getTimezone&#39;s guess-failure catch block, keeping the UTC fallback.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/14" rel="noopener noreferrer">#14</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Rt8317JwBQXsJU</code><span class="file">server/uptime-kuma-server.ts:554</span></td>
-<td><code>typescript:S2486</code></td>
-<td><span class="num num-multi">2</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log the nscd start failure via log.warn with e.message and no untested ternary branch, while still continuing.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/15" rel="noopener noreferrer">#15</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Rt8317JwBQXsJV</code><span class="file">server/uptime-kuma-server.ts:569</span></td>
-<td><code>typescript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>stopNSCDServices() still continues when `sudo service nscd stop` fails, but now logs a warning that includes the error message instead of a bare info line.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/16" rel="noopener noreferrer">#16</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Rt8317JwBQXsJW</code><span class="file">server/uptime-kuma-server.ts:596</span></td>
-<td><code>typescript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log a warning with socket id and error message when disconnecting a client socket fails, while continuing to the remaining sockets.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/17" rel="noopener noreferrer">#17</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Rx8317JwBQXsJj</code><span class="file">server/socket-handlers/general-socket-handler.js:143</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log a warning with the error message in getPushExample&#39;s previously empty catch while still replying &#39;Not found&#39;.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/18" rel="noopener noreferrer">#18</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_RV8317JwBQXsIL</code><span class="file">server/modules/ping/lib/ping-promise.js:102</span></td>
-<td><code>javascript:S4822</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-blue">await</span></td>
-<td>Made probe() async and awaited _probe so synchronous throws and async rejections both surface as rejected promises, replacing the un-awaited promise inside try/catch.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/19" rel="noopener noreferrer">#19</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_OI8317JwBQXsDV</code><span class="file">server/check-version.js:43</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>The update checker&#39;s catch block now logs the error message with log.warn instead of swallowing it, and still continues as before.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/20" rel="noopener noreferrer">#20</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Rl8317JwBQXsI6</code><span class="file">server/modules/prometheus-api-metrics/express-middleware.js:23</span></td>
-<td><code>javascript:S108</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Log a warning when getConnections errors in the Prometheus express middleware instead of leaving the block empty, keeping the existing continue behaviour.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/21" rel="noopener noreferrer">#21</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_Sp8317JwBQXsL0</code><span class="file">server/settings.js:58</span></td>
-<td><code>javascript:S2486</code></td>
-<td><span class="num">1</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Settings.get now logs a debug message with the key and parse error when a setting value is not valid JSON, still returning the raw value.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/22" rel="noopener noreferrer">#22</a></td>
-</tr>
-<tr>
-<td><code>AaKEZ_SO8317JwBQXsKm</code><span class="file">server/util.ts:799</span></td>
-<td><code>typescript:S2486</code></td>
-<td><span class="num num-multi">2</span></td>
-<td><span class="pill pill-green">log-and-continue</span></td>
-<td>Added tests covering the non-Error branch and the null-return path so every changed line and branch of the log-and-continue fix in axiosAbortSignal is exercised.</td>
-<td><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/23" rel="noopener noreferrer">#23</a></td>
-</tr>
-</tbody></table></div>
+<ol class="pr-list">
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/24" rel="noopener noreferrer">#24</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/model/status_page.js:589</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log a warning with status page ID and error in getMaintenanceList&#39;s catch block while still returning an empty list.</p>
+<code class="pr-key">AaKEZ_QI8317JwBQXsFW</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/25" rel="noopener noreferrer">#25</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/better-auth.ts:330</span><span class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log the swallowed API-key getSession error at debug level in getSessionFromHeaders while still returning null.</p>
+<code class="pr-key">AaKEZ_TX8317JwBQXsNo</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/26" rel="noopener noreferrer">#26</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/database.js:208</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">getCurrentGitBranch now logs a warning with the error message before returning the empty-string fallback, keeping existing behaviour.</p>
+<code class="pr-key">AaKEZ_S98317JwBQXsMp</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/27" rel="noopener noreferrer">#27</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/monitor-stats.ts:212</span><span class="pr-tags"><code class="pr-rule">typescript:S6544</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-blue">await</span></span></div>
+<p class="pr-summary">Replaced the Promise truthiness check on refreshPromise with an explicit !== null comparison (behaviour unchanged) and added a test showing a failing single-flight refresh rejects for all callers and resets state.</p>
+<code class="pr-key">AaKEZ_Ta8317JwBQXsNq</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/28" rel="noopener noreferrer">#28</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/server.js:1317</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">checkApprise catch block now logs a warning and still replies false; the test now drives the real server over socket.io so the new line is covered.</p>
+<code class="pr-key">AaKEZ_Sy8317JwBQXsMf</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/29" rel="noopener noreferrer">#29</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/util.ts:806</span><span class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log a warning with the error in the innermost AbortController-unsupported catch of axiosAbortSignal (branch-free) and cover all paths of the function in tests.</p>
+<code class="pr-key">AaKEZ_SO8317JwBQXsKn</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/30" rel="noopener noreferrer">#30</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/util.ts:909</span><span class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">commandExists() now logs the caught error with log.debug before returning false, and a test confirms it logs and still returns false.</p>
+<code class="pr-key">AaKEZ_SO8317JwBQXsKp</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/31" rel="noopener noreferrer">#31</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/util/pm2.js:64</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-coral">log-and-rethrow</span></span></div>
+<p class="pr-summary">Log the JSON parse error with context in getPM2ProcessList before rejecting, so the underlying cause is no longer lost.</p>
+<code class="pr-key">AaKEZ_TE8317JwBQXsNE</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/1" rel="noopener noreferrer">#1</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/model/monitor.js:1359</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log a warning instead of silently swallowing failures when resetting certificate sent_history in Monitor.updateTlsInfo, keeping the continue-on-error behaviour.</p>
+<code class="pr-key">AaKEZ_Qd8317JwBQXsGC</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/2" rel="noopener noreferrer">#2</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/model/monitor.js:1460</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log the swallowed domain-info error in Monitor.sendDomainInfo via log.debug while keeping the best-effort continue behaviour.</p>
+<code class="pr-key">AaKEZ_Qd8317JwBQXsGE</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/3" rel="noopener noreferrer">#3</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/model/domain_expiry.js:98</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log a warning with the error message when stored RDAP DNS data fails to load, then fall back to the bundled data as before.</p>
+<code class="pr-key">AaKEZ_QL8317JwBQXsFX</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/4" rel="noopener noreferrer">#4</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/notification-providers/pagerduty.js:14</span><span class="pr-tags"><code class="pr-rule">javascript:S4822</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-blue">await</span></span></div>
+<p class="pr-summary">Kept the awaited postNotification calls in PagerDuty.send() and extended the test to cover the test-button, DOWN and UP paths so all changed lines are covered.</p>
+<code class="pr-key">AaKEZ_P58317JwBQXsFD</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/5" rel="noopener noreferrer">#5</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/notification-providers/pagertree.js:14</span><span class="pr-tags"><code class="pr-rule">javascript:S4822</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-blue">await</span></span></div>
+<p class="pr-summary">Added `await` to the three `return this.postNotification(...)` calls in `PagerTree.send` so rejections reach the `catch` and `throwGeneralAxiosError`.</p>
+<code class="pr-key">AaKEZ_O18317JwBQXsDn</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/6" rel="noopener noreferrer">#6</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/notification-providers/splunk.js:14</span><span class="pr-tags"><code class="pr-rule">javascript:S4822</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-blue">await</span></span></div>
+<p class="pr-summary">Awaited postNotification in Splunk.send so rejections reach throwGeneralAxiosError, with tests now covering all three changed branches.</p>
+<code class="pr-key">AaKEZ_Pz8317JwBQXsE_</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/7" rel="noopener noreferrer">#7</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/notification-providers/360messenger.js:154</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log a warning when 360messenger template parsing fails while still falling back to the original message.</p>
+<code class="pr-key">AaKEZ_P88317JwBQXsFH</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/8" rel="noopener noreferrer">#8</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/notification-providers/discord.js:33</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log a warning when the Discord webhook avatar lookup fails while keeping the assume-avatar fallback and still sending the message.</p>
+<code class="pr-key">AaKEZ_Pi8317JwBQXsEp</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/9" rel="noopener noreferrer">#9</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/notification-providers/fluxer.js:24</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log a warning via log.warn when the Fluxer webhook avatar check fails, keeping the assume-avatar fallback.</p>
+<code class="pr-key">AaKEZ_Oy8317JwBQXsDh</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/10" rel="noopener noreferrer">#10</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/notification-providers/nostr.js:48</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log the initial relay publish failure via log.debug before attempting auth, keeping the existing continue behaviour.</p>
+<code class="pr-key">AaKEZ_Pv8317JwBQXsE7</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/11" rel="noopener noreferrer">#11</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/monitor-types/globalping.js:478</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">The empty catch in handleTLSInfo now logs a warning with the monitor id and error message, and continues storing the new TLS info as before.</p>
+<code class="pr-key">AaKEZ_Qz8317JwBQXsG3</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/12" rel="noopener noreferrer">#12</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/uptime-kuma-server.ts:204</span><span class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Include the caught URL parse error message in the existing log.error for invalid WebSocket origins, keeping the rejection behaviour unchanged.</p>
+<code class="pr-key">AaKEZ_Rt8317JwBQXsJP</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/13" rel="noopener noreferrer">#13</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/uptime-kuma-server.ts:234</span><span class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">The screenshots auth middleware logs a warning with the error text via String(e) before returning 401, with no extra branch left uncovered.</p>
+<code class="pr-key">AaKEZ_Rt8317JwBQXsJQ</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/14" rel="noopener noreferrer">#14</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/uptime-kuma-server.ts:479</span><span class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Included the caught error message in the existing debug log in getTimezone&#39;s guess-failure catch block, keeping the UTC fallback.</p>
+<code class="pr-key">AaKEZ_Rt8317JwBQXsJS</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/15" rel="noopener noreferrer">#15</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/uptime-kuma-server.ts:554</span><span class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log the nscd start failure via log.warn with e.message and no untested ternary branch, while still continuing.</p>
+<code class="pr-key">AaKEZ_Rt8317JwBQXsJU</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/16" rel="noopener noreferrer">#16</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/uptime-kuma-server.ts:569</span><span class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">stopNSCDServices() still continues when `sudo service nscd stop` fails, but now logs a warning that includes the error message instead of a bare info line.</p>
+<code class="pr-key">AaKEZ_Rt8317JwBQXsJV</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/17" rel="noopener noreferrer">#17</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/uptime-kuma-server.ts:596</span><span class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log a warning with socket id and error message when disconnecting a client socket fails, while continuing to the remaining sockets.</p>
+<code class="pr-key">AaKEZ_Rt8317JwBQXsJW</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/18" rel="noopener noreferrer">#18</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/socket-handlers/general-socket-handler.js:143</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log a warning with the error message in getPushExample&#39;s previously empty catch while still replying &#39;Not found&#39;.</p>
+<code class="pr-key">AaKEZ_Rx8317JwBQXsJj</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/19" rel="noopener noreferrer">#19</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/modules/ping/lib/ping-promise.js:102</span><span class="pr-tags"><code class="pr-rule">javascript:S4822</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-blue">await</span></span></div>
+<p class="pr-summary">Made probe() async and awaited _probe so synchronous throws and async rejections both surface as rejected promises, replacing the un-awaited promise inside try/catch.</p>
+<code class="pr-key">AaKEZ_RV8317JwBQXsIL</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/20" rel="noopener noreferrer">#20</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/check-version.js:43</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">The update checker&#39;s catch block now logs the error message with log.warn instead of swallowing it, and still continues as before.</p>
+<code class="pr-key">AaKEZ_OI8317JwBQXsDV</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/21" rel="noopener noreferrer">#21</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/modules/prometheus-api-metrics/express-middleware.js:23</span><span class="pr-tags"><code class="pr-rule">javascript:S108</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Log a warning when getConnections errors in the Prometheus express middleware instead of leaving the block empty, keeping the existing continue behaviour.</p>
+<code class="pr-key">AaKEZ_Rl8317JwBQXsI6</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/22" rel="noopener noreferrer">#22</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/settings.js:58</span><span class="pr-tags"><code class="pr-rule">javascript:S2486</code><span class="pill pill-stone">1 attempt</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Settings.get now logs a debug message with the key and parse error when a setting value is not valid JSON, still returning the raw value.</p>
+<code class="pr-key">AaKEZ_Sp8317JwBQXsL0</code>
+</div>
+</li>
+<li class="pr">
+<span class="pr-num"><a href="https://github.com/Anurag-S1ngh/uptime-kuma/pull/23" rel="noopener noreferrer">#23</a></span>
+<div class="pr-body">
+<div class="pr-line"><span class="pr-file">server/util.ts:799</span><span class="pr-tags"><code class="pr-rule">typescript:S2486</code><span class="pill pill-yellow">2 attempts</span><span class="pill pill-green">log-and-continue</span></span></div>
+<p class="pr-summary">Added tests covering the non-Error branch and the null-return path so every changed line and branch of the log-and-continue fix in axiosAbortSignal is exercised.</p>
+<code class="pr-key">AaKEZ_SO8317JwBQXsKm</code>
+</div>
+</li>
+</ol>
 </section>
 <footer>
 <p>All numbers from the shift ledger; only the summary prose is model-written.</p>
