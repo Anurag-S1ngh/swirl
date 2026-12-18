@@ -171,32 +171,42 @@ function testsProof(fd) {
   return parts.join(" · ");
 }
 
-function proofEntry(fd, repo, sonarProject) {
-  const sonar = fd?.sonar && typeof fd.sonar === "object" ? fd.sonar : {};
-  const rejections = Array.isArray(fd?.rejections) ? fd.rejections : [];
+function latestCommit(fd) {
   const commits = [fd?.lastCommit, ...Object.values(fd?.refactorCommits ?? {})].filter((v) => typeof v === "string" && v);
-  const sha = commits.length ? commits[commits.length - 1] : "";
+  return commits.at(-1) ?? "";
+}
+
+function sonarSummary(sonar) {
+  const bits = [];
+  if (sonar.findingGone === true) bits.push("finding gone");
   const newIssues = Array.isArray(sonar.newIssues) ? sonar.newIssues.length : null;
-  const sonarBits = [];
-  if (sonar.findingGone === true) sonarBits.push("finding gone");
-  if (newIssues != null) sonarBits.push(`${newIssues} new issue${newIssues === 1 ? "" : "s"}`);
-  if (typeof sonar.gate === "string" && sonar.gate) sonarBits.push(`gate ${sonar.gate}`);
+  if (newIssues != null) bits.push(`${newIssues} new issue${newIssues === 1 ? "" : "s"}`);
+  if (typeof sonar.gate === "string" && sonar.gate) bits.push(`gate ${sonar.gate}`);
+  return bits.join(" · ");
+}
+
+function attemptsSummary(fd, attempts) {
+  const rejections = Array.isArray(fd?.rejections) ? fd.rejections : [];
   const reasons = rejections
     .filter((r) => r && (r.reason || r.stage))
     .slice(0, 3)
     .map((r) => `#${r.attempt ?? "?"} ${r.stage ?? "gate"}: ${String(r.reason ?? "").slice(0, 180)}`);
+  if (reasons.length) return `${attempts} attempt${attempts === 1 ? "" : "s"} — ${reasons.join("; ")}`;
+  if (attempts > 1) return `${attempts} attempts`;
+  return "Passed on the first attempt.";
+}
+
+function proofEntry(fd, repo, sonarProject) {
+  const sonar = fd?.sonar && typeof fd.sonar === "object" ? fd.sonar : {};
   const attempts = Number(fd?.attempts) || 0;
-  let attemptsText = "Passed on the first attempt.";
-  if (reasons.length) attemptsText = `${attempts} attempt${attempts === 1 ? "" : "s"} — ${reasons.join("; ")}`;
-  else if (attempts > 1) attemptsText = `${attempts} attempts`;
   return {
     repo,
-    sha,
+    sha: latestCommit(fd),
     sonarProject,
     dashboard: typeof sonar.dashboard === "string" && isHttps(sonar.dashboard) ? sonar.dashboard : "",
-    sonarText: sonarBits.join(" · "),
+    sonarText: sonarSummary(sonar),
     testsText: testsProof(fd),
-    attemptsText
+    attemptsText: attemptsSummary(fd, attempts)
   };
 }
 
@@ -207,14 +217,7 @@ function clockUtc(ms) {
   return `${hh}:${mm}`;
 }
 
-function timelineFacts(ledger, log, startedAt, finishedAt) {
-  const startMs = Date.parse(startedAt);
-  const endMs = Date.parse(finishedAt);
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
-  const span = endMs - startMs;
-  const pct = (ms) => Math.round(((ms - startMs) / span) * 1000) / 10;
-  const queue = Array.isArray(ledger.queue) ? ledger.queue : [];
-  const findings = ledger.findings ?? {};
+function findingSpans(log) {
   const byKey = new Map();
   for (const e of log) {
     if (!e || typeof e.key !== "string" || typeof e.event !== "string" || !e.event.startsWith("finding.")) continue;
@@ -226,32 +229,25 @@ function timelineFacts(ledger, log, startedAt, finishedAt) {
     if (e.event === "finding.retry") cur.retries += 1;
     byKey.set(e.key, cur);
   }
-  const segments = [];
-  let queueDoneMs = startMs;
-  for (const item of queue) {
-    const fd = findings[item.key] ?? {};
-    let spanInfo = byKey.get(item.key);
-    if (!spanInfo) {
-      const a = Date.parse(fd.startedAt);
-      const b = Date.parse(fd.finishedAt);
-      if (Number.isFinite(a)) spanInfo = { first: a, last: Number.isFinite(b) ? b : a, retries: Math.max(0, (Number(fd.attempts) || 1) - 1) };
-    }
-    if (!spanInfo) continue;
-    if (spanInfo.last > queueDoneMs) queueDoneMs = spanInfo.last;
-    const left = Math.max(0, Math.min(100, pct(spanInfo.first)));
-    const right = Math.max(left, Math.min(100, pct(spanInfo.last)));
-    const status = fd.status ?? "unfinished";
-    segments.push({
-      key: item.key,
-      file: item.file ?? item.key,
-      status,
-      retried: spanInfo.retries > 0 || Number(fd.attempts) > 1,
-      left: Math.round(left * 10) / 10,
-      width: Math.max(0.5, Math.round((right - left) * 10) / 10),
-      title: `${item.file ?? item.key} · ${status}${spanInfo.retries ? ` · ${spanInfo.retries} retry${spanInfo.retries === 1 ? "" : "s"}` : ""}`
-    });
-  }
-  if (!segments.length) return null;
+  return byKey;
+}
+
+function findingSpan(byKey, item, fd) {
+  const fromEvents = byKey.get(item.key);
+  if (fromEvents) return fromEvents;
+  const a = Date.parse(fd.startedAt);
+  if (!Number.isFinite(a)) return null;
+  const b = Date.parse(fd.finishedAt);
+  return { first: a, last: Number.isFinite(b) ? b : a, retries: Math.max(0, (Number(fd.attempts) || 1) - 1) };
+}
+
+function segmentTitle(file, status, retries) {
+  const base = `${file} · ${status}`;
+  if (!retries) return base;
+  return `${base} · ${retries} retry${retries === 1 ? "" : "s"}`;
+}
+
+function patrolStats(log, queueDoneMs) {
   let patrols = 0;
   let patrolNew = 0;
   for (const e of log) {
@@ -262,6 +258,40 @@ function timelineFacts(ledger, log, startedAt, finishedAt) {
     const n = Number(e.newFindings);
     if (Number.isFinite(n)) patrolNew += n;
   }
+  return { patrols, patrolNew };
+}
+
+function timelineFacts(ledger, log, startedAt, finishedAt) {
+  const startMs = Date.parse(startedAt);
+  const endMs = Date.parse(finishedAt);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+  const span = endMs - startMs;
+  const pct = (ms) => Math.round(((ms - startMs) / span) * 1000) / 10;
+  const queue = Array.isArray(ledger.queue) ? ledger.queue : [];
+  const findings = ledger.findings ?? {};
+  const byKey = findingSpans(log);
+  const segments = [];
+  let queueDoneMs = startMs;
+  for (const item of queue) {
+    const fd = findings[item.key] ?? {};
+    const info = findingSpan(byKey, item, fd);
+    if (!info) continue;
+    if (info.last > queueDoneMs) queueDoneMs = info.last;
+    const left = Math.max(0, Math.min(100, pct(info.first)));
+    const right = Math.max(left, Math.min(100, pct(info.last)));
+    const status = fd.status ?? "unfinished";
+    segments.push({
+      key: item.key,
+      file: item.file ?? item.key,
+      status,
+      retried: info.retries > 0 || Number(fd.attempts) > 1,
+      left: Math.round(left * 10) / 10,
+      width: Math.max(0.5, Math.round((right - left) * 10) / 10),
+      title: segmentTitle(item.file ?? item.key, status, info.retries)
+    });
+  }
+  if (!segments.length) return null;
+  const { patrols, patrolNew } = patrolStats(log, queueDoneMs);
   return {
     start: clockUtc(startMs),
     end: clockUtc(endMs),
@@ -502,7 +532,8 @@ function prProof(pr, proof) {
   const esc = escapeHtml;
   const links = [];
   const prUrl = typeof pr.url === "string" ? pr.url.trim() : "";
-  if (isHttps(prUrl) && /\/pull\/\d+/.test(prUrl)) links.push(`<a href="${esc(prUrl.replace(/\/+$/, "") + "/files")}" target="_blank" rel="noopener noreferrer">Diff ↗</a>`);
+  const cleanPr = prUrl.endsWith("/") ? prUrl.slice(0, -1) : prUrl;
+  if (isHttps(cleanPr) && prNumber(cleanPr)) links.push(`<a href="${esc(cleanPr + "/files")}" target="_blank" rel="noopener noreferrer">Diff ↗</a>`);
   if (proof.dashboard) links.push(`<a href="${esc(proof.dashboard)}" target="_blank" rel="noopener noreferrer">SonarQube gate ↗</a>`);
   const repo = safeRepo(proof.repo);
   if (repo && proof.sha) links.push(`<a href="https://github.com/${esc(repo)}/commit/${esc(proof.sha)}" target="_blank" rel="noopener noreferrer">Commit ${esc(proof.sha.slice(0, 7))} ↗</a>`);

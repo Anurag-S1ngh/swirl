@@ -25,32 +25,31 @@ function stamp(iso) {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${hh}:${mm}`;
 }
 
-function parseStats(line) {
-  const text = line.replace(/\*\*/g, "");
-  const num = (re) => {
-    const m = re.exec(text);
-    return m ? Number(m[1]) : 0;
-  };
-  const fixed = /(\d+) of (\d+)/.exec(text);
-  const cost = /\$[\d.]+/.exec(text);
-  const duration = /^(.+?) · /.exec(text);
-  return {
-    duration: duration ? duration[1] : "",
-    fixed: fixed ? Number(fixed[1]) : 0,
-    total: fixed ? Number(fixed[2]) : 0,
-    skipped: num(/(\d+) skipped/),
-    failed: num(/(\d+) failed/),
-    reverted: num(/(\d+) reverted/),
-    unfinished: num(/(\d+) unfinished/),
-    cost: cost ? cost[0] : "",
-    restarts: num(/(\d+) restarts?/)
-  };
+function statNumber(part) {
+  return Number.parseInt(part, 10) || 0;
 }
 
-function readLog(file) {
-  const empty = { startedAt: "", endedAt: "", finished: false, stopped: false, patrols: 0 };
-  if (!existsSync(file)) return empty;
-  const rows = readFileSync(file, "utf8")
+function parseStats(line) {
+  const text = line.replaceAll("**", "");
+  const parts = text.split(" · ").map((part) => part.trim());
+  const stats = { duration: parts[0] ?? "", fixed: 0, total: 0, skipped: 0, failed: 0, reverted: 0, unfinished: 0, cost: "", restarts: 0 };
+  for (const part of parts.slice(1)) {
+    if (part.endsWith(" fixed") && part.includes(" of ")) {
+      const bits = part.split(" ");
+      stats.fixed = statNumber(bits[0]);
+      stats.total = statNumber(bits[2]);
+    } else if (part.endsWith(" skipped")) stats.skipped = statNumber(part);
+    else if (part.endsWith(" failed")) stats.failed = statNumber(part);
+    else if (part.endsWith(" reverted")) stats.reverted = statNumber(part);
+    else if (part.endsWith(" unfinished")) stats.unfinished = statNumber(part);
+    else if (part.startsWith("$")) stats.cost = part.split(" ")[0];
+    else if (part.includes("restart")) stats.restarts = statNumber(part);
+  }
+  return stats;
+}
+
+function parseLogRows(text) {
+  return text
     .split("\n")
     .filter(Boolean)
     .flatMap((line) => {
@@ -60,21 +59,28 @@ function readLog(file) {
         return [];
       }
     });
+}
+
+function timeRange(rows) {
   let startedAt = "";
   let endedAt = "";
-  let finished = false;
-  let stopped = false;
-  let patrols = 0;
   for (const row of rows) {
-    if (typeof row.ts === "string") {
-      if (!startedAt || row.ts < startedAt) startedAt = row.ts;
-      if (!endedAt || row.ts > endedAt) endedAt = row.ts;
-    }
-    if (row.event === "shift.finished") finished = true;
-    if (row.event === "shift.stopped") stopped = true;
-    if (row.event === "patrol.checked") patrols += 1;
+    if (typeof row.ts !== "string") continue;
+    if (!startedAt || row.ts < startedAt) startedAt = row.ts;
+    if (!endedAt || row.ts > endedAt) endedAt = row.ts;
   }
-  return { startedAt, endedAt, finished, stopped, patrols };
+  return { startedAt, endedAt };
+}
+
+function readLog(file) {
+  if (!existsSync(file)) return { startedAt: "", endedAt: "", finished: false, stopped: false, patrols: 0 };
+  const rows = parseLogRows(readFileSync(file, "utf8"));
+  return {
+    ...timeRange(rows),
+    finished: rows.some((row) => row.event === "shift.finished"),
+    stopped: rows.some((row) => row.event === "shift.stopped"),
+    patrols: rows.filter((row) => row.event === "patrol.checked").length
+  };
 }
 
 function readShift(mdFile) {
