@@ -286,7 +286,10 @@ function card(label, value, note, tone) {
   return `<div class="stat${toneClass}">${labelHtml}${valueHtml}${cardNote(note)}</div>`;
 }
 
-const section = (title, body, cls) => `<section${cls ? ` class="${cls}"` : ""}>\n<h2>${escapeHtml(title)}</h2>\n${body}\n</section>`;
+const section = (title, body, cls) => {
+  const attr = cls ? ` class="${cls}"` : "";
+  return `<section${attr}>\n<h2>${escapeHtml(title)}</h2>\n${body}\n</section>`;
+};
 
 function prLinkText(clean) {
   const match = /\/pull\/(\d+)/.exec(clean);
