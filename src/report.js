@@ -479,8 +479,6 @@ a:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; border-radius
 code { font-family: var(--font-mono); font-size: .88em; }
 
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) 268px; align-items: center; gap: 16px; margin: 6px 0 14px; }
-.eyebrow { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 6px 12px 6px 10px; border-radius: 999px; background: #fff; border: 1px solid var(--line); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #555149; }
-.eyebrow::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 3px #e3edff; }
 h1 { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: clamp(40px, 6.2vw, 58px); line-height: .98; letter-spacing: -.035em; color: var(--ink); text-wrap: balance; }
 h1 .accent { color: var(--coral); }
 .sub { margin: 16px 0 0; max-width: 56ch; color: var(--muted); font-size: 15px; line-height: 1.6; }
@@ -841,7 +839,6 @@ function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
   const esc = escapeHtml;
   const name = project.name ?? "Shift";
   const title = `${name} morning report — ${facts.shiftId}`;
-  const eyebrow = `${esc(name)} · morning report`;
   const heading = `${esc(name)} morning report`;
   const sub = subLine(project, facts.shiftId);
   const win = runWindow(facts);
@@ -865,7 +862,6 @@ ${STYLE}
 <main id="top">
 <header class="hero">
 <div class="hero-copy">
-<p class="eyebrow">${eyebrow}</p>
 <h1>${heading}<span class="accent" aria-hidden="true">.</span></h1>
 <p class="sub">${sub}</p>
 ${winHtml}</div>
