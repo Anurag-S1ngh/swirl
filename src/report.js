@@ -483,7 +483,13 @@ h1 { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: c
 h1 .accent { color: var(--coral); }
 .sub { margin: 16px 0 0; max-width: 56ch; color: var(--muted); font-size: 15px; line-height: 1.6; }
 .sub code { display: inline-block; background: #f1eee6; border: 1px solid #e5e0d5; border-radius: 9px; padding: 2px 8px; font-family: var(--font-body); font-size: 12.5px; color: var(--muted); margin-right: 2px; }
-.window { display: inline-flex; align-items: center; margin: 0 0 16px; padding: 5px 12px; border-radius: 999px; background: #e6f4ec; border: 1px solid #d2eadc; color: #3e6b58; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.window-swatches { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0 0 16px; }
+.window { display: inline-flex; align-items: center; margin: 0; padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.window.tone-mint { background: #e6f4ec; border: 1px solid #d2eadc; color: #3e6b58; }
+.window.tone-sky { background: #e8f0fe; border: 1px solid #d3e0f8; color: #445a80; }
+.window.tone-lilac { background: #ede8ff; border: 1px solid #ddd3fb; color: #5b4a9e; }
+.window.tone-amber { background: #fff3d1; border: 1px solid #f3e0a8; color: #6b4a00; }
+.window.tone-coral { background: #ffe9e1; border: 1px solid #f8d5c6; color: #8a2a10; }
 .hero-art { justify-self: end; width: 100%; max-width: 268px; }
 .hero-art svg { display: block; width: 100%; height: auto; }
 
@@ -841,7 +847,7 @@ function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
   const heading = `${esc(name)} morning report`;
   const sub = subLine(project, facts.shiftId);
   const win = runWindow(facts);
-  const winHtml = win ? `<p class="window">${esc(win)}</p>\n` : "";
+  const winHtml = win ? `<div class="window-swatches" aria-label="Run window colour options (temporary)">${["mint", "sky", "lilac", "amber", "coral"].map((t) => `<p class="window tone-${t}">${esc(win)}</p>`).join("")}</div>\n` : "";
   const cards = statCards(facts, unit);
   const meta = metaHtml(facts);
   const sections = reportSections({ facts, summary, scariest });
