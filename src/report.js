@@ -473,7 +473,7 @@ const STYLE = `
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: radial-gradient(900px 420px at 100% -8%, #e9f1ff 0%, rgba(233, 241, 255, 0) 62%), radial-gradient(700px 380px at -8% 18%, #fff3d6 0%, rgba(255, 243, 214, 0) 60%), var(--paper); color: var(--ink); font: 15px/1.55 var(--font-body); -webkit-font-smoothing: antialiased; }
-main { max-width: 860px; margin: 0 auto; padding: 30px 24px 60px; }
+main { max-width: 860px; margin: 0 auto; padding: 64px 24px 60px; }
 a { color: #1d4ed8; text-decoration-thickness: 1px; text-underline-offset: 2px; word-break: break-word; }
 a:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; border-radius: 8px; }
 code { font-family: var(--font-mono); font-size: .88em; }
@@ -602,7 +602,7 @@ footer { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line);
 .to-top:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 
 @media (max-width: 760px) {
-  main { padding: 20px 16px 44px; }
+  main { padding: 36px 16px 44px; }
   .hero { grid-template-columns: 1fr; gap: 8px; }
   .hero-art { justify-self: start; max-width: 190px; margin: 4px 0 6px; }
   .stats { gap: 10px; }
