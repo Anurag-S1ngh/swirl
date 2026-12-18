@@ -839,8 +839,9 @@ mark { background: #fff3d1; color: inherit; border-radius: 3px; padding: 0 1px; 
 .proof-body dl div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; }
 .proof-body dt { color: #777164; font-weight: 700; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; padding-top: 2px; }
 .proof-body dd { margin: 0; color: #4a463e; line-height: 1.5; overflow-wrap: anywhere; }
-.tl-track { position: relative; height: 34px; border-radius: 12px; background: #f1eee6; overflow: hidden; }
-.tl-seg { position: absolute; top: 5px; bottom: 5px; border-radius: 5px; background: #16a866; min-width: 3px; }
+.sec-timeline h2 { margin-bottom: 4px; }
+.tl-track { position: relative; height: 34px; margin-top: 30px; border-radius: 12px; background: #f1eee6; overflow: visible; }
+.tl-seg { position: absolute; top: 4px; bottom: 4px; border-radius: 3px; background: #16a866; min-width: 3px; box-shadow: inset -1px 0 0 rgba(31, 29, 26, .14); }
 .tl-seg.tl-skipped { background: #f5b301; }
 .tl-seg.tl-failed { background: #f0552d; }
 .tl-seg.tl-reverted { background: #7a5af8; }
@@ -880,7 +881,10 @@ footer { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line);
 
 /* timeline legend, grouping, selection, bulk bar, breakdown, fingerprint, present mode */
 .tl-seg { appearance: none; border: 0; padding: 0; cursor: pointer; }
-.tl-seg:hover, .tl-seg:focus-visible { filter: brightness(1.12); outline: 2px solid var(--ink); outline-offset: 1px; }
+.tl-seg::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%) translateY(2px); padding: 4px 10px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 11.5px; font-weight: 600; line-height: 1.4; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .12s ease, transform .12s ease; z-index: 6; }
+.tl-seg:hover, .tl-seg:focus-visible { filter: brightness(1.14); z-index: 3; }
+.tl-seg:hover::after, .tl-seg:focus-visible::after { opacity: 1; transform: translateX(-50%) translateY(0); }
+.tl-seg:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
 .tl-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 10px 0 0; color: #555149; font-size: 12px; font-weight: 600; }
 .tl-key { display: inline-flex; align-items: center; }
 .tl-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; flex: none; }
@@ -962,6 +966,9 @@ html[data-theme="dark"] .pr, html[data-theme="dark"] .proof-body, html[data-them
 html[data-theme="dark"] .pr-summary, html[data-theme="dark"] .pr-passed, html[data-theme="dark"] .recap span, html[data-theme="dark"] .reason, html[data-theme="dark"] .legend dd, html[data-theme="dark"] .proof-body dd, html[data-theme="dark"] .tl-note, html[data-theme="dark"] .pr-rule, html[data-theme="dark"] .picker-opt { color: #d3cec2; }
 html[data-theme="dark"] .recap span, html[data-theme="dark"] .items li code, html[data-theme="dark"] .tl-track { background: #26231f; }
 html[data-theme="dark"] .tl-patrol { background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .1) 0 2px, transparent 2px 7px); }
+html[data-theme="dark"] .tl-seg { box-shadow: inset -1px 0 0 rgba(255, 255, 255, .16); }
+html[data-theme="dark"] .tl-seg::after { background: #f3f0e9; color: #171513; }
+html[data-theme="dark"] .tl-seg:focus-visible { outline-color: #8ab4ff; }
 html[data-theme="dark"] .pr-num a { background: #f3f0e9; border-color: #f3f0e9; color: #171513; }
 html[data-theme="dark"] .log time { background: #2f2c26; color: #f3f0e9; }
 html[data-theme="dark"] .scariest { background: #33211b; color: #f3d9cd; }
@@ -992,6 +999,7 @@ html[data-theme="dark"] .bd-bar { background: #2a2722; }
   .picker-opt { min-height: 40px; align-items: center; }
   .pr-proof summary { min-height: 40px; }
   .proof-body dl div { grid-template-columns: 1fr; gap: 2px; }
+  .tl-seg::after { white-space: normal; width: max-content; max-width: 72vw; text-align: center; }
   .view-controls { margin-left: 0; width: 100%; }
   .bd-grid { grid-template-columns: 1fr; }
   .pr-bulk { left: 12px; right: 12px; transform: none; justify-content: center; flex-wrap: wrap; }
@@ -1091,7 +1099,7 @@ function buildDigest(project, facts, unit) {
 function timelineHtml(tl) {
   const esc = escapeHtml;
   const segs = tl.segments
-    .map((s) => `<button type="button" class="tl-seg tl-${esc(s.status)}${s.retried ? " tl-retry" : ""}" data-key="${esc(s.key)}" style="left:${s.left}%;width:${s.width}%" title="${esc(s.title)}" aria-label="${esc(s.title)}"></button>`)
+    .map((s) => `<button type="button" class="tl-seg tl-${esc(s.status)}${s.retried ? " tl-retry" : ""}" data-key="${esc(s.key)}" style="left:${s.left}%;width:${s.width}%" data-tip="${esc(s.title)}" aria-label="${esc(s.title)}"></button>`)
     .join("");
   const patrolWidth = Math.max(0, Math.round((100 - tl.queueDonePct) * 10) / 10);
   const patrol = patrolWidth > 0.5 ? `<span class="tl-patrol" style="left:${tl.queueDonePct}%;width:${patrolWidth}%" title="On patrol after the queue finished"></span>` : "";
