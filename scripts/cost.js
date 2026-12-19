@@ -8,11 +8,10 @@ import { PROJECT } from "../src/agents/scribe.js";
 import { loadConfig } from "../src/config.js";
 import { buildCostReport, renderCost } from "../src/cost.js";
 import { readJson } from "../src/store.js";
-import { join } from "node:path";
 
 const flags = new Set(process.argv.slice(2));
 const config = loadConfig();
-const ledger = readJson(join(config.stateDir, "ledger.json"));
+const ledger = readJson(config.ledgerFile);
 const report = buildCostReport(ledger, config);
 console.log(flags.has("--json") ? JSON.stringify(report, null, 2) : renderCost(report, PROJECT.name, PROJECT.unit));
 if (!report.ok) process.exitCode = 1;

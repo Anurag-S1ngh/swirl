@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildReport } from "../report.js";
 import { parseResult, runTirion } from "../live/tirion.js";
@@ -30,6 +30,18 @@ function sha256File(file) {
   return createHash("sha256").update(readFileSync(file)).digest("hex");
 }
 
+/** After an event is appended to the run log, refresh the report's HTML fingerprint to the final hash. */
+export function syncLogFingerprint(runLogFile, previousSha) {
+  const next = sha256File(runLogFile);
+  if (!next || !previousSha || next === previousSha) return next;
+  const htmlFile = String(runLogFile).replace(/\.jsonl$/, ".report.html");
+  if (existsSync(htmlFile)) {
+    const html = readFileSync(htmlFile, "utf8");
+    writeFileSync(htmlFile, html.split(previousSha).join(next));
+  }
+  return next;
+}
+
 export async function writeMorningReport(config, ledger, runLogFile, { project = PROJECT } = {}) {
   const events = readEvents(runLogFile);
   const logSha256 = sha256File(runLogFile);
@@ -40,6 +52,8 @@ export async function writeMorningReport(config, ledger, runLogFile, { project =
   }
   const report = prose ? buildReport({ project, ledger, events, prose, logSha256 }) : draft;
   mkdirSync(config.runsDir, { recursive: true });
+  // Rewriting the report (finish, stop or retry) invalidates any older audit attestation for this shift.
+  rmSync(join(config.runsDir, `${ledger.shiftId}.audit.json`), { force: true });
   const markdownFile = join(config.runsDir, `${ledger.shiftId}.report.md`);
   const htmlFile = join(config.runsDir, `${ledger.shiftId}.report.html`);
   writeFileSync(markdownFile, report.markdown);

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -92,4 +93,6 @@ test("a stub shift records evidence in the ledger and renders it in the report p
   assert.ok(html.includes('class="proof-diff"'));
   assert.ok(html.includes("diff-add"));
   assert.ok(html.includes("coverage 90% of lines (9/10)"));
+  const finalSha = createHash("sha256").update(readFileSync(join(runsDir, `${ledger.shiftId}.jsonl`))).digest("hex");
+  assert.ok(html.includes(`Run log SHA-256: <code>${finalSha}</code>`), "the report fingerprint matches the final log (including report.written)");
 });

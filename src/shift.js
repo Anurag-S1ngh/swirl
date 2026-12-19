@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { scout } from "./agents/scout.js";
-import { writeMorningReport } from "./agents/scribe.js";
+import { syncLogFingerprint, writeMorningReport } from "./agents/scribe.js";
 import { loadConfig } from "./config.js";
 import { clearLock, clearStop, isPaused, pidAlive, readLock, stopFileExists, writeLock } from "./control.js";
 import { FINAL_STATUSES, Ledger } from "./ledger.js";
@@ -135,13 +135,15 @@ class Shift {
     ledger.data.stoppedReason = null;
     ledger.save();
     this.openRunLog();
-    const next = ledger.pending()[0];
-    const done = ledger.queue.length - ledger.pending().length;
+    const pending = ledger.pending();
+    const next = pending[0];
+    const done = ledger.queue.length - pending.length;
     let message = "Resumed with nothing left to do";
     if (next) {
       const attempt = ledger.entry(next.key).attempts ?? 1;
       const peek = { ...this.config, checkpointDir: join(this.config.stateDir, "shifts", ledger.shiftId, "checkpoints") };
-      message = `Resumed at finding ${done + 1}/${ledger.queue.length} (${next.key}), attempt ${attempt}, step=${nextStepOf(peek, next.key, attempt)}`;
+      const position = ledger.queue.findIndex((item) => item.key === next.key) + 1;
+      message = `Resumed at finding ${position}/${ledger.queue.length} (${next.key}), attempt ${attempt}, step=${nextStepOf(peek, next.key, attempt)}`;
     }
     this.log("shift.resumed", { agent: "shift", restarts: ledger.data.restarts, done, total: ledger.queue.length, message });
   }
@@ -327,6 +329,8 @@ class Shift {
     try {
       const report = await writeMorningReport(this.config, ledger.data, this.runLog.file);
       log("report.written", { agent: "scribe", markdown: report.markdownFile, html: report.htmlFile, delivered: report.delivered, message: report.markdownFile });
+      // report.written is appended after the report was rendered; keep the HTML fingerprint equal to the final log.
+      syncLogFingerprint(this.runLog.file, report.facts?.logSha256);
     } catch (error) {
       log("report.failed", { agent: "scribe", reason: String(error?.message ?? error).slice(0, 500) });
     }

@@ -481,6 +481,42 @@ test("log SHA-256 fingerprint renders in the footer when provided", () => {
   assert.ok(html.includes("shasum -a 256 runs/shift-2026-12-16T22-00-00-000Z-ab12cd34.jsonl"));
 });
 
+test("timeline restarts a finding's span after finding.requeued and flags the entry as retried", () => {
+  const ledger = {
+    shiftId: "shift-retry",
+    startedAt: "2026-12-16T22:00:00.000Z",
+    finishedAt: "2026-12-16T23:00:00.000Z",
+    costUsd: 0.2,
+    queue: [{ key: "f1", file: "server/a.js", line: 1 }],
+    findings: {
+      f1: {
+        status: "pr_opened",
+        attempts: 1,
+        retryCount: 1,
+        pr: { url: "https://github.com/acme/uptime-kuma/pull/12" },
+        retryHistory: [{ status: "failed", attempts: 1 }]
+      }
+    }
+  };
+  const retryEvents = [
+    { ts: "2026-12-16T22:00:00.000Z", event: "shift.started", total: 1 },
+    { ts: "2026-12-16T22:01:00.000Z", event: "finding.started", key: "f1", attempt: 1 },
+    { ts: "2026-12-16T22:10:00.000Z", event: "finding.failed", key: "f1", attempt: 1, reason: "rejected" },
+    { ts: "2026-12-16T22:20:00.000Z", event: "finding.requeued", key: "f1", agent: "operator" },
+    { ts: "2026-12-16T22:30:00.000Z", event: "finding.started", key: "f1", attempt: 1 },
+    { ts: "2026-12-16T22:45:00.000Z", event: "finding.done", key: "f1", result: { url: "https://github.com/acme/uptime-kuma/pull/12" } },
+    { ts: "2026-12-16T23:00:00.000Z", event: "shift.finished", counts: { pr_opened: 1 } }
+  ];
+  const { facts } = buildReport({ project, ledger, events: retryEvents, now: NOW });
+  assert.equal(facts.timeline.segments.length, 1);
+  const segment = facts.timeline.segments[0];
+  assert.equal(segment.left, 50, "the retry span starts at 22:30, not at the failed 22:01 attempt");
+  assert.equal(segment.width, 25, "the retry span covers 22:30–22:45 only");
+  assert.equal(segment.retried, true);
+  assert.equal(segment.status, "pr_opened");
+  assert.match(segment.title, /1 retry/);
+});
+
 test("audit seal shows the placeholder until audited and the verdict once stamped", () => {
   const plain = buildReport({ project, ledger: makeLedger(), events, now: NOW }).html;
   assert.ok(plain.includes('<p class="audit-seal" id="audit-seal">Audit: not run yet'));

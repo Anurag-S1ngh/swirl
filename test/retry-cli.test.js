@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runAudit } from "../src/audit.js";
 import { loadConfig } from "../src/config.js";
 import { clearLock, writeLock } from "../src/control.js";
 import { parseRetryArgs, renderRetryResult, requeueForRetry } from "../src/retry.js";
@@ -116,6 +117,9 @@ test("requeueForRetry resets one terminal entry, keeps its history, logs the req
     }
   };
   writeFileSync(ledgerFile, JSON.stringify(ledger));
+  const staleReport = join(runsDir, `${ledger.shiftId}.report.html`);
+  writeFileSync(staleReport, `<footer><p class="audit-seal" id="audit-seal"><span class="seal-badge seal-ok">✓ Audited</span> · <span>PASS — 5 passed</span></p></footer>`);
+  writeFileSync(join(runsDir, `${ledger.shiftId}.audit.json`), JSON.stringify({ ok: true }));
 
   const result = requeueForRetry(config, B, { note: "try wider cap" }, { now: NOW });
   assert.equal(result.position, 2);
@@ -156,6 +160,11 @@ test("requeueForRetry resets one terminal entry, keeps its history, logs the req
   assert.equal(requeued.note, "try wider cap");
   assert.equal(requeued.position, 2);
 
+  assert.equal(existsSync(join(runsDir, `${ledger.shiftId}.audit.json`)), false, "requeue drops the stale attestation");
+  const unsealed = readFileSync(staleReport, "utf8");
+  assert.ok(!unsealed.includes("seal-badge seal-ok"), "requeue removes the old verified seal from the report");
+  assert.ok(unsealed.includes("Audit: not run yet"));
+
   assert.throws(() => requeueForRetry(config, A), /already has a draft PR/);
   assert.throws(() => requeueForRetry(config, "missing"), /unknown key/);
   writeLock(stateDir, { shiftId: "live" });
@@ -181,6 +190,8 @@ test("CLI retries a failed/reverted finding in place with overrides, resumes the
   writeFileSync(join(cpDir, `${B}.a1.json`), "{\"stale\":true}");
   writeFileSync(join(journalDir, `${B}.a1.json`), "{\"stale\":true}");
   writeFileSync(join(cpDir, `${A}.a1.json`), "{\"stale\":true}");
+  const staleAudit = join(dirs.runsDir, `${before.shiftId}.audit.json`);
+  writeFileSync(staleAudit, JSON.stringify({ ok: true, shiftId: before.shiftId }));
   const retry = await runNode(dirs, ["scripts/retry.js", B, "--attempts", "2", "--max-lines", "123", "--budget", "1.5", "--note", "second try"]);
   assert.equal(retry.code, 0, retry.stderr + retry.stdout);
   assert.match(retry.stdout, /Was: (failed|reverted) · 1 attempt/);
@@ -200,9 +211,20 @@ test("CLI retries a failed/reverted finding in place with overrides, resumes the
 
   const log = readJsonLines(join(dirs.runsDir, `${after.shiftId}.jsonl`));
   assert.ok(log.some((event) => event.event === "finding.requeued" && event.key === B && event.note === "second try"));
-  assert.ok(log.some((event) => event.event === "shift.resumed"));
+  const resumedEvent = log.find((event) => event.event === "shift.resumed");
+  assert.ok(resumedEvent);
+  assert.match(resumedEvent.message, /Resumed at (finding|target) 2\/3 \(/, "resume message uses the finding's real queue position");
   assert.ok(log.some((event) => event.event === "finding.done" && event.key === B));
-  assert.ok(existsSync(join(dirs.runsDir, `${after.shiftId}.report.html`)), "the report is rewritten");
+  const html = readFileSync(join(dirs.runsDir, `${after.shiftId}.report.html`), "utf8");
+  assert.ok(html.includes("Audit: not run yet"), "the rewritten report starts unsealed");
+  assert.equal(existsSync(staleAudit), false, "the old audit attestation is invalidated by rewriting the report");
+  const audit = await runAudit(dirs.config, { offline: true });
+  const crypto = await import("node:crypto");
+  const finalSha = crypto.createHash("sha256").update(readFileSync(join(dirs.runsDir, `${after.shiftId}.jsonl`))).digest("hex");
+  assert.ok(html.includes(`Run log SHA-256: <code>${finalSha}</code>`), "the HTML fingerprint includes the trailing report.written event");
+  assert.equal(audit.ok, true, `the retried shift still passes the offline audit (log/ledger/report agree): ${JSON.stringify(audit.checks.filter((c) => c.status === "fail"))}`);
+  assert.equal(audit.checks.find((check) => check.id === "ledger").status, "ok");
+  assert.equal(audit.checks.find((check) => check.id === "report").status, "ok");
   const isStale = (file) => existsSync(file) && readFileSync(file, "utf8").includes('"stale":true');
   assert.equal(isStale(join(cpDir, `${B}.a1.json`)), false, "the retried key's stale checkpoint is cleared before the new run");
   assert.equal(isStale(join(journalDir, `${B}.a1.json`)), false, "the retried key's stale journal is cleared before the new run");

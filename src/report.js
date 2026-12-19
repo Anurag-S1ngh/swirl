@@ -237,6 +237,11 @@ function findingSpans(log) {
   const byKey = new Map();
   for (const e of log) {
     if (!e || typeof e.key !== "string" || typeof e.event !== "string" || !e.event.startsWith("finding.")) continue;
+    if (e.event === "finding.requeued") {
+      // A retry starts a fresh cycle: its span begins at the next finding.* event for this key.
+      byKey.delete(e.key);
+      continue;
+    }
     const t = Date.parse(e.ts);
     if (!Number.isFinite(t)) continue;
     const cur = byKey.get(e.key) ?? { first: t, last: t, retries: 0 };
@@ -300,10 +305,10 @@ function timelineFacts(ledger, log, startedAt, finishedAt) {
       key: item.key,
       file: item.file ?? item.key,
       status,
-      retried: info.retries > 0 || Number(fd.attempts) > 1,
+      retried: info.retries > 0 || Number(fd.attempts) > 1 || Number(fd.retryCount) > 0,
       left: Math.round(left * 10) / 10,
       width: Math.max(0.5, Math.round((right - left) * 10) / 10),
-      title: segmentTitle(item.file ?? item.key, status, info.retries)
+      title: segmentTitle(item.file ?? item.key, status, info.retries + (Number(fd.retryCount) || 0))
     });
   }
   if (!segments.length) return null;

@@ -1,6 +1,7 @@
-import { readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { activeLock } from "./control.js";
+import { auditSealHtml } from "./report.js";
 import { createRunLog } from "./runlog.js";
 import { runShift } from "./shift.js";
 import { readJson, writeJsonAtomic } from "./store.js";
@@ -65,6 +66,16 @@ function clearAttemptState(config, shiftId, key) {
   }
 }
 
+/** Appending finding.requeued changes the log: drop the old attestation and unseal the old report. */
+function invalidatePreviousAudit(config, shiftId) {
+  rmSync(join(config.runsDir, `${shiftId}.audit.json`), { force: true });
+  const htmlFile = join(config.runsDir, `${shiftId}.report.html`);
+  if (!existsSync(htmlFile)) return;
+  const html = readFileSync(htmlFile, "utf8");
+  const unsealed = html.replace(/<p class="audit-seal" id="audit-seal">[\s\S]*?<\/p>/, auditSealHtml(null));
+  if (unsealed !== html) writeFileSync(htmlFile, unsealed);
+}
+
 /** Put a finished failed/skipped/reverted key back in its shift's queue, keeping its past in retryHistory. */
 export function requeueForRetry(config, key, options = {}, { now = new Date() } = {}) {
   const lock = activeLock(config.stateDir);
@@ -110,6 +121,7 @@ export function requeueForRetry(config, key, options = {}, { now = new Date() } 
   const prior = previous.reason ? `: ${String(previous.reason).slice(0, 120)}` : "";
   const message = `requeued ${key} for retry (was ${previous.status}${prior})`;
   log.log("finding.requeued", { agent: "operator", key, position, from: previous.status, attempt: previous.attempts, reason: previous.reason, note: options.note || undefined, message });
+  invalidatePreviousAudit(config, ledger.shiftId);
   return { key, ledger, previous, position, reopenedShift: reopened };
 }
 

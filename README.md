@@ -96,7 +96,7 @@ echo "<sonar token>" > ~/.sonar-token && chmod 600 ~/.sonar-token
 One-time SonarQube setup for the target project: make `swirl/*` branches long-lived (Administration → Branches, or `api/settings/set` with `sonar.branch.longLivedBranches.regex=(branch|release)-.*|swirl/.*`).
 
 ```bash
-npm test                    # 108 tests: guard, SonarQube diff, retries, pull-the-plug, evidence, controls, doctor, plan, audit, report…
+npm test                    # 109 tests: guard, SonarQube diff, retries, pull-the-plug, evidence, controls, doctor, plan, audit, report…
 npm run start:stub          # whole pipeline with fake side effects (no Tirion, no GitHub)
 npm run doctor              # preflight the live setup before spending anything
 SWIRL_MAX_FINDINGS=2 npm run start:live         # two real fixes

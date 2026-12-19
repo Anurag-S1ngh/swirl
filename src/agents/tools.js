@@ -202,7 +202,9 @@ export function createTools(config, findingsByKey, ctx) {
       const attempt = Number(rawAttempt ?? 1);
       if (config.mode !== "live") {
         await stubWork("gatekeeper", "open_pr", key, { idempotencyKey: `swirl/${key}`, ...(attempt > 1 ? { attempt } : {}) });
-        return { key, url: `https://github.com/example/pull/stub-${key}`, draft: true };
+        const url = `https://github.com/example/pull/stub-${key}`;
+        ctx.patch(key, { pr: { url, number: null, state: "draft", reused: false } });
+        return { key, url, draft: true };
       }
       effect("gatekeeper", "open_pr", key, { phase: "start", attempt, idempotencyKey: `swirl/${key}` });
       const dir = worktreeFor(config, key);

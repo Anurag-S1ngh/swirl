@@ -21,6 +21,8 @@ import {
   stopFileExists,
   writeLock
 } from "../src/control.js";
+import { runAudit } from "../src/audit.js";
+import { loadConfig } from "../src/config.js";
 import { readJson, readJsonLines } from "../src/store.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -227,6 +229,16 @@ test("SIGTERM stops gracefully after the in-flight attempt, writes the report an
   assert.ok(done.queue.every((f) => done.findings[f.key].status === "pr_opened"));
   assert.equal(done.restarts, 1);
   assert.ok(logEvents(dirs).some((e) => e.event === "shift.resumed"));
+  const auditConfig = loadConfig({
+    mode: "stub",
+    stateDir: dirs.stateDir,
+    runsDir: dirs.runsDir,
+    ledgerFile: join(dirs.stateDir, "ledger.json"),
+    effectsFile: join(dirs.stateDir, "effects.jsonl"),
+    findingsFile: FIXTURE
+  });
+  const audit = await runAudit(auditConfig, { offline: true });
+  assert.equal(audit.ok, true, `resumed shift should pass audit: ${JSON.stringify(audit.checks.filter((c) => c.status === "fail"))}`);
 });
 
 test("a second shift refuses to start while another holds the lock", { timeout: 30_000 }, async (t) => {
