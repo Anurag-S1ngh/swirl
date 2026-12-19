@@ -9,16 +9,16 @@ import { PROJECT } from "../src/agents/scribe.js";
 import { loadConfig } from "../src/config.js";
 import { buildPlan, renderPlan, writePlanFile } from "../src/plan.js";
 
-const args = process.argv.slice(2);
-const asJson = args.includes("--json");
-const shouldWrite = args.includes("--write");
+const flags = new Set(process.argv.slice(2));
+const asJson = flags.has("--json");
+const shouldWrite = flags.has("--write");
 const config = loadConfig();
 
 try {
   const plan = await buildPlan(config, { project: PROJECT.name, unit: PROJECT.unit });
   if (shouldWrite) {
-    const file = writePlanFile(config, plan);
-    if (!asJson) console.error(`plan written to ${file}`);
+    writePlanFile(config, plan);
+    if (!asJson) console.error("plan written to runs/plan.md");
   }
   console.log(asJson ? JSON.stringify(plan, null, 2) : renderPlan(plan));
 } catch (error) {

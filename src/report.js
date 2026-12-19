@@ -571,7 +571,7 @@ function diffLineClass(line) {
 
 function proofDiffHtml(evidence) {
   if (!evidence.diff.trim()) return "";
-  const lines = evidence.diff.split("\r\n").join("\n").split("\n");
+  const lines = evidence.diff.replaceAll("\r\n", "\n").split("\n");
   const shown = lines.slice(0, 300);
   const shortened = evidence.truncated || lines.length > shown.length;
   const body = shown.map((line) => `<span class="${diffLineClass(line)}">${escapeHtml(line) || " "}</span>`).join("\n");
@@ -580,20 +580,38 @@ function proofDiffHtml(evidence) {
   return `<details class="proof-diff"><summary>${title}</summary><pre class="diff-pre" tabindex="0" aria-label="Final diff"><code>${body}</code></pre>${note}</details>`;
 }
 
-function prProof(pr, proof) {
-  if (!proof) return "";
+function commitUrl(proof) {
+  const repo = safeRepo(proof.repo);
+  if (!repo || !proof.sha) return "";
+  return `https://github.com/${repo}/commit/${proof.sha}`;
+}
+
+function proofLinks(pr, proof) {
   const esc = escapeHtml;
   const links = [];
   const prUrl = typeof pr.url === "string" ? pr.url.trim() : "";
   const cleanPr = prUrl.endsWith("/") ? prUrl.slice(0, -1) : prUrl;
   if (isHttps(cleanPr) && prNumber(cleanPr)) links.push(`<a href="${esc(cleanPr + "/files")}" target="_blank" rel="noopener noreferrer">Diff ↗</a>`);
   if (proof.dashboard) links.push(`<a href="${esc(proof.dashboard)}" target="_blank" rel="noopener noreferrer">SonarQube gate ↗</a>`);
-  const repo = safeRepo(proof.repo);
-  if (repo && proof.sha) links.push(`<a href="https://github.com/${esc(repo)}/commit/${esc(proof.sha)}" target="_blank" rel="noopener noreferrer">Commit ${esc(proof.sha.slice(0, 7))} ↗</a>`);
+  const commit = commitUrl(proof);
+  if (commit) links.push(`<a href="${esc(commit)}" target="_blank" rel="noopener noreferrer">Commit ${esc(proof.sha.slice(0, 7))} ↗</a>`);
+  return links;
+}
+
+function proofRows(proof) {
+  const esc = escapeHtml;
   const rows = [];
   if (proof.sonarText) rows.push(`<div><dt>SonarQube</dt><dd>${esc(proof.sonarText)}</dd></div>`);
   if (proof.testsText) rows.push(`<div><dt>Tests</dt><dd>${esc(proof.testsText)}</dd></div>`);
   if (proof.attemptsText) rows.push(`<div><dt>Attempts</dt><dd>${esc(proof.attemptsText)}</dd></div>`);
+  return rows;
+}
+
+function prProof(pr, proof) {
+  if (!proof) return "";
+  const esc = escapeHtml;
+  const links = proofLinks(pr, proof);
+  const rows = proofRows(proof);
   const evidence = proof.evidence && typeof proof.evidence === "object" ? proof.evidence : null;
   const evidenceText = evidenceSummary(evidence);
   if (evidenceText) rows.push(`<div><dt>Change</dt><dd>${esc(evidenceText)}</dd></div>`);

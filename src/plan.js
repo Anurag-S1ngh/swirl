@@ -74,7 +74,7 @@ export async function buildPlan(config, { project, unit, openPrs } = {}) {
   if (!open) open = config.mode === "live" ? await openPrBranches(config) : new Map();
   const { queue, awaitingReview } = splitOpenPrs(Array.isArray(found) ? found : [], open, config.scan.branchPrefix);
   const ledger = readJson(config.ledgerFile);
-  const history = ledger && ledger.shiftId ? historyFromLedger(ledger) : null;
+  const history = ledger?.shiftId ? historyFromLedger(ledger) : null;
   const rows = queue.map((finding, index) => planRow(finding, index, history));
   const estimatedTotalUsd = history ? round2(history.avgCostUsd * rows.length) : null;
   const capTotalUsd = round2(Math.min(config.maxUsdPerShift, config.maxUsdPerFinding * config.maxAttempts * rows.length));
@@ -96,7 +96,8 @@ export async function buildPlan(config, { project, unit, openPrs } = {}) {
 }
 
 function where(row) {
-  return `${row.file}${row.line != null ? `:${row.line}` : ""}`;
+  const linePart = row.line != null ? `:${row.line}` : "";
+  return `${row.file}${linePart}`;
 }
 
 function ruleLabel(row) {
@@ -113,48 +114,48 @@ function estimateLine(plan) {
   return `Estimate: no cost history yet — hard upper bound ${usd(plan.capTotalUsd)} for this queue · shift cap ${usd(plan.budgetUsd)}`;
 }
 
+const COLUMN_WIDTHS = [3, 20, 44, 22, 5, 7, 0];
+
+function planRowLine(row, widths) {
+  const cells = [String(row.position), row.key, where(row), ruleLabel(row), String(row.score ?? "—"), usd(row.estimateUsd), row.reasons.join(", ")];
+  return cells.map((cell, index) => cell.padEnd(widths[index])).join(" ").trimEnd();
+}
+
+function planTable(plan) {
+  const header = ["#", "KEY", "LOCATION", "RULE", "SCORE", "EST.", "WHY"].map((title, index) => title.padEnd(COLUMN_WIDTHS[index])).join(" ").trimEnd();
+  return [header, ...plan.rows.map((row) => planRowLine(row, COLUMN_WIDTHS))];
+}
+
 export function renderPlan(plan) {
-  const lines = [];
   const review = plan.awaitingReview.length;
   const reviewNote = review ? ` · ${review} already awaiting review` : "";
-  lines.push(`${plan.project} plan · ${plan.mode} · ${plural(plan.queued, plan.unit)} to work${reviewNote}`);
-  lines.push(estimateLine(plan));
+  const lines = [`${plan.project} plan · ${plan.mode} · ${plural(plan.queued, plan.unit)} to work${reviewNote}`, estimateLine(plan)];
   if (!plan.rows.length) {
     lines.push("Nothing to work: the queue is empty.");
   } else {
-    lines.push("");
-    lines.push(["#", "KEY", "LOCATION", "RULE", "SCORE", "EST.", "WHY"].map((h, i) => h.padEnd([3, 20, 44, 22, 5, 7, 0][i])).join(" ").trimEnd());
-    for (const row of plan.rows) {
-      const cells = [String(row.position), row.key, where(row), ruleLabel(row), String(row.score ?? "—"), usd(row.estimateUsd), row.reasons.join(", ")];
-      lines.push(cells.map((c, i) => c.padEnd([3, 20, 44, 22, 5, 7, 0][i])).join(" ").trimEnd());
-    }
-    lines.push("");
     const cap = plan.maxFindings > 0 ? `maxFindings ${plan.maxFindings}` : "no maxFindings cap";
-    lines.push(`${plural(plan.queued, plan.unit)} in queue · ${usd(plan.budgetUsd)} shift cap · ${cap}`);
+    lines.push("", ...planTable(plan), "", `${plural(plan.queued, plan.unit)} in queue · ${usd(plan.budgetUsd)} shift cap · ${cap}`);
   }
   if (review) {
-    lines.push("");
-    lines.push(`Already awaiting review (${review}) — open PR already exists for ${plan.branchPrefix}/*:`);
+    lines.push("", `Already awaiting review (${review}) — open PR already exists for ${plan.branchPrefix}/*:`);
     for (const item of plan.awaitingReview) lines.push(`- ${where(item)} (${item.key}) ${item.url}`);
   }
   return lines.join("\n");
 }
 
-const mdCell = (value) => String(value ?? "").replaceAll("|", "\\|");
+const mdCell = (value) => String(value ?? "").replaceAll("|", String.raw`\|`);
+
+function markdownRow(row) {
+  const cells = [String(row.position), `\`${mdCell(row.key)}\``, `\`${mdCell(where(row))}\``, `\`${mdCell(ruleLabel(row))}\``, String(row.score ?? "—"), usd(row.estimateUsd), mdCell(row.reasons.join(", "))];
+  return `| ${cells.join(" | ")} |`;
+}
 
 export function renderPlanMarkdown(plan) {
-  const lines = [`# ${plan.project} night plan`, ""];
   const review = plan.awaitingReview.length;
-  lines.push(`Generated ${plan.generatedAt} · mode ${plan.mode} · ${plural(plan.queued, plan.unit)} to work · ${review} already awaiting review`);
-  lines.push("");
-  lines.push(estimateLine(plan));
-  lines.push("");
+  const generated = `Generated ${plan.generatedAt} · mode ${plan.mode} · ${plural(plan.queued, plan.unit)} to work · ${review} already awaiting review`;
+  const lines = [`# ${plan.project} night plan`, "", generated, "", estimateLine(plan), ""];
   if (plan.rows.length) {
-    lines.push(`| # | Key | Location | Rule | Priority | Est. | Why |`);
-    lines.push(`| --- | --- | --- | --- | --- | --- | --- |`);
-    for (const row of plan.rows) {
-      lines.push(`| ${row.position} | \`${mdCell(row.key)}\` | \`${mdCell(where(row))}\` | \`${mdCell(ruleLabel(row))}\` | ${row.score ?? "—"} | ${usd(row.estimateUsd)} | ${mdCell(row.reasons.join(", "))} |`);
-    }
+    lines.push("| # | Key | Location | Rule | Priority | Est. | Why |", "| --- | --- | --- | --- | --- | --- | --- |", ...plan.rows.map(markdownRow));
   } else {
     lines.push("Nothing to work: the queue is empty.");
   }

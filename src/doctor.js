@@ -41,10 +41,10 @@ export function nodeCheck(version = process.versions.node) {
 
 export function budgetCheck(config) {
   const problems = [];
-  if (!(config.maxAttempts >= 1)) problems.push("maxAttempts must be at least 1");
-  if (!(config.maxHours > 0)) problems.push("maxHours must be greater than 0");
-  if (!(config.maxUsdPerShift > 0)) problems.push("maxUsdPerShift must be greater than 0");
-  if (!(config.maxSourceDiffLines >= 1)) problems.push("maxSourceDiffLines must be at least 1");
+  if (config.maxAttempts < 1) problems.push("maxAttempts must be at least 1");
+  if (config.maxHours <= 0) problems.push("maxHours must be greater than 0");
+  if (config.maxUsdPerShift <= 0) problems.push("maxUsdPerShift must be greater than 0");
+  if (config.maxSourceDiffLines < 1) problems.push("maxSourceDiffLines must be at least 1");
   if (problems.length) return { status: "fail", detail: problems.join("; "), hint: "Check the SWIRL_MAX_* / NIT_MAX_* environment variables." };
   const detail = `$${config.maxUsdPerShift} shift cap · $${config.maxUsdPerFinding} per finding · ${config.maxAttempts} attempts · ${config.maxHours}h`;
   if (config.maxUsdPerFinding > config.maxUsdPerShift) return { status: "warn", detail, hint: "The per-finding cap is larger than the whole shift cap, so the shift cap always wins." };
@@ -241,9 +241,10 @@ export function renderDoctor(report, project = "Swirl") {
     if (check.hint) lines.push(`             ↳ ${check.hint}`);
   }
   const warnings = `${report.warned} warning${report.warned === 1 ? "" : "s"}`;
-  const summary = report.ok
-    ? `Ready — ${report.passed} checks passed${report.warned ? `, ${warnings}` : ""}.`
-    : `Not ready — ${report.failed} failed, ${warnings}.`;
+  const warningTail = report.warned ? `, ${warnings}` : "";
+  let summary;
+  if (report.ok) summary = `Ready — ${report.passed} checks passed${warningTail}.`;
+  else summary = `Not ready — ${report.failed} failed, ${warnings}.`;
   lines.push(summary);
   return lines.join("\n");
 }

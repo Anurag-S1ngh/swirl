@@ -131,24 +131,48 @@ export function stateLabel(status) {
   return "not running (resumable)";
 }
 
-export function renderStatus(status) {
-  if (!status.hasLedger) return "No shift in state yet. Start one with `npm run start:live` or `npm run night-shift`.";
-  const lines = [];
-  lines.push(`${status.shiftId} · ${status.mode || "mode ?"} · ${stateLabel(status)}`);
+function progressLine(status) {
   const budget = status.budgetUsd ? ` of $${status.budgetUsd} cap` : "";
-  lines.push(`Progress: ${status.done}/${status.total} done${status.waiting ? `, ${status.waiting} waiting` : ""} · $${status.costUsd.toFixed(2)}${budget} · ${status.restarts} restart${status.restarts === 1 ? "" : "s"}`);
-  if (status.current) {
-    const c = status.current;
-    const where = `${c.file}${c.line != null ? `:${c.line}` : ""} (${c.key})`;
-    const step = c.lastStep ? ` · last step=${c.lastStep}` : "";
-    lines.push(`Current: ${where} · status=${c.status} · attempt ${c.attempts}${step}`);
-  }
-  if (status.startedAt) lines.push(`Started: ${status.startedAt}${status.deadline ? ` · deadline ${status.deadline}` : ""}`);
-  if (status.finishedAt) lines.push(`Finished: ${status.finishedAt}`);
-  if (status.stoppedReason) lines.push(`Stopped: ${status.stoppedReason}`);
-  if (status.lock) lines.push(`Process: pid ${status.lock.pid}${status.running ? "" : " (not running — resumable)"}`);
+  const waiting = status.waiting ? `, ${status.waiting} waiting` : "";
+  const restarts = `${status.restarts} restart${status.restarts === 1 ? "" : "s"}`;
+  return `Progress: ${status.done}/${status.total} done${waiting} · $${status.costUsd.toFixed(2)}${budget} · ${restarts}`;
+}
+
+function currentLine(current) {
+  const linePart = current.line != null ? `:${current.line}` : "";
+  const where = `${current.file}${linePart} (${current.key})`;
+  const step = current.lastStep ? ` · last step=${current.lastStep}` : "";
+  return `Current: ${where} · status=${current.status} · attempt ${current.attempts}${step}`;
+}
+
+function startedLine(status) {
+  if (!status.startedAt) return null;
+  const deadline = status.deadline ? ` · deadline ${status.deadline}` : "";
+  return `Started: ${status.startedAt}${deadline}`;
+}
+
+function processLine(status) {
+  const suffix = status.running ? "" : " (not running — resumable)";
+  return `Process: pid ${status.lock.pid}${suffix}`;
+}
+
+function statusFlags(status) {
+  const lines = [];
   if (status.paused) lines.push("Paused: PAUSE sentinel present — the shift holds before its next finding/attempt.");
   if (status.stopRequested && status.running) lines.push("Stop requested: the shift finishes the in-flight step, writes the report and exits.");
   if (!status.running && !status.finishedAt && !status.paused) lines.push("Resume with `npm run start` / `npm run night-shift` (or `npm run stop` to finish the ledger's unfinished work later).");
+  return lines;
+}
+
+export function renderStatus(status) {
+  if (!status.hasLedger) return "No shift in state yet. Start one with `npm run start:live` or `npm run night-shift`.";
+  const lines = [`${status.shiftId} · ${status.mode || "mode ?"} · ${stateLabel(status)}`, progressLine(status)];
+  if (status.current) lines.push(currentLine(status.current));
+  const started = startedLine(status);
+  if (started) lines.push(started);
+  if (status.finishedAt) lines.push(`Finished: ${status.finishedAt}`);
+  if (status.stoppedReason) lines.push(`Stopped: ${status.stoppedReason}`);
+  if (status.lock) lines.push(processLine(status));
+  lines.push(...statusFlags(status));
   return lines.join("\n");
 }

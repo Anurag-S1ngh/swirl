@@ -27,11 +27,12 @@ const STOPPED = "stopped";
  * writes the morning report.
  */
 class Shift {
+  stopSignal = null;
+
   constructor(config, { findings, sleepFn }) {
     this.config = config;
     this.injected = findings;
     this.sleep = sleepFn;
-    this.stopSignal = null;
     mkdirSync(config.stateDir, { recursive: true });
     this.ledger = new Ledger(config.ledgerFile);
   }

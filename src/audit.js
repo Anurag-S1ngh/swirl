@@ -16,6 +16,7 @@ const TERMINAL_EVENTS = new Map([
   ["finding.reverted", "reverted"]
 ]);
 const PR_STATUS = "pr_opened";
+const ATTEMPT_EVENTS = new Set(["finding.started", "finding.retry", "finding.resumed"]);
 
 const firstLine = (text, max = 200) => String(text ?? "").split("\n").map((line) => line.trim()).find(Boolean)?.slice(0, max) ?? "";
 const normalizeUrl = (url) => String(url ?? "").trim().replace(/\/$/, "");
@@ -46,36 +47,41 @@ function readLogStrict(file) {
   return { raw, events, malformed };
 }
 
+function recordAttempt(findings, event) {
+  if (typeof event.key !== "string") return;
+  const entry = (findings[event.key] ??= {});
+  entry.attempts = Math.max(entry.attempts ?? 0, Number(event.attempt) || 0);
+}
+
+function recordTerminal(findings, event, status) {
+  if (typeof event.key !== "string") return;
+  const entry = (findings[event.key] ??= {});
+  entry.status = status;
+  if (status === PR_STATUS) entry.prUrl = typeof event.result?.url === "string" ? event.result.url : "";
+  if (typeof event.reason === "string") entry.reason = event.reason;
+}
+
+function recordFinished(meta, event) {
+  meta.finishedEvent = true;
+  meta.finishedCounts = event.counts && typeof event.counts === "object" ? event.counts : null;
+  meta.costUsd = typeof event.costUsd === "number" ? event.costUsd : null;
+}
+
+function applyLogEvent(findings, meta, event) {
+  const kind = event?.event;
+  if (kind === "shift.resumed") meta.restarts += 1;
+  if (ATTEMPT_EVENTS.has(kind)) recordAttempt(findings, event);
+  if (TERMINAL_EVENTS.has(kind)) recordTerminal(findings, event, TERMINAL_EVENTS.get(kind));
+  if (kind === "shift.finished") recordFinished(meta, event);
+  if (kind === "shift.stopped") meta.stoppedEvent = true;
+}
+
 /** What the run log alone proves: terminal statuses, PR URLs, resumes, finish counts and cost. */
 export function deriveFromLog(events) {
   const findings = {};
-  let restarts = 0;
-  let finishedEvent = false;
-  let stoppedEvent = false;
-  let finishedCounts = null;
-  let costUsd = null;
-  for (const event of events) {
-    const kind = event?.event;
-    if (kind === "shift.resumed") restarts += 1;
-    if (kind === "finding.started" || kind === "finding.retry" || kind === "finding.resumed") {
-      const entry = (findings[event.key] ??= {});
-      entry.attempts = Math.max(entry.attempts ?? 0, Number(event.attempt) || 0);
-    }
-    if (TERMINAL_EVENTS.has(kind) && typeof event.key === "string") {
-      const status = TERMINAL_EVENTS.get(kind);
-      const entry = (findings[event.key] ??= {});
-      entry.status = status;
-      if (status === PR_STATUS) entry.prUrl = typeof event.result?.url === "string" ? event.result.url : "";
-      if (typeof event.reason === "string") entry.reason = event.reason;
-    }
-    if (kind === "shift.finished") {
-      finishedEvent = true;
-      finishedCounts = event.counts && typeof event.counts === "object" ? event.counts : null;
-      costUsd = typeof event.costUsd === "number" ? event.costUsd : null;
-    }
-    if (kind === "shift.stopped") stoppedEvent = true;
-  }
-  return { findings, restarts, finishedEvent, stoppedEvent, finishedCounts, costUsd };
+  const meta = { restarts: 0, finishedEvent: false, stoppedEvent: false, finishedCounts: null, costUsd: null };
+  for (const event of events) applyLogEvent(findings, meta, event);
+  return { findings, ...meta };
 }
 
 function loadLedger(stateDir, shiftId) {
@@ -177,35 +183,39 @@ export function checkLedgerVsLog({ ledger, derived }) {
 
 const escapeAttr = (value) => String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
+function checkReportHtml(html, logSha, expected, issues) {
+  const match = /Run log SHA-256: <code>([0-9a-f]{64})<\/code>/.exec(html);
+  if (!match) issues.push("HTML report has no run-log SHA-256 fingerprint");
+  else if (match[1] !== logSha) issues.push(`HTML fingerprint ${match[1].slice(0, 12)}… ≠ run log ${logSha.slice(0, 12)}…`);
+  const cards = (html.match(/<li class="pr" data-key="/g) ?? []).length;
+  if (cards !== expected.length) issues.push(`HTML has ${cards} PR card(s), expected ${expected.length}`);
+  for (const pr of expected) {
+    if (!html.includes(`href="${escapeAttr(pr.url)}"`)) issues.push(`HTML has no link for ${pr.url}`);
+  }
+}
+
+function checkReportMarkdown(md, expected, issues) {
+  for (const pr of expected) {
+    if (!md.includes(`](${pr.url})`)) issues.push(`Markdown has no PR link for ${pr.url}`);
+  }
+}
+
 export function checkReport({ runsDir, shiftId, logSha, expected, derived }) {
   const mdFile = join(runsDir, `${shiftId}.report.md`);
   const htmlFile = join(runsDir, `${shiftId}.report.html`);
   const hasMd = existsSync(mdFile);
   const hasHtml = existsSync(htmlFile);
   if (!hasMd && !hasHtml) {
-    if (derived.finishedEvent || derived.stoppedEvent) return { id: "report", status: "fail", detail: "report files are missing", issues: [`expected ${shiftId}.report.md and ${shiftId}.report.html in ${runsDir}`] };
+    if (derived.finishedEvent || derived.stoppedEvent) {
+      return { id: "report", status: "fail", detail: "report files are missing", issues: [`expected ${shiftId}.report.md and ${shiftId}.report.html in ${runsDir}`] };
+    }
     return { id: "report", status: "skip", detail: "no report yet (shift still running)" };
   }
   const issues = [];
   if (!hasMd) issues.push(`missing ${shiftId}.report.md`);
   if (!hasHtml) issues.push(`missing ${shiftId}.report.html`);
-  if (hasHtml) {
-    const html = readFileSync(htmlFile, "utf8");
-    const match = /Run log SHA-256: <code>([0-9a-f]{64})<\/code>/.exec(html);
-    if (!match) issues.push("HTML report has no run-log SHA-256 fingerprint");
-    else if (match[1] !== logSha) issues.push(`HTML fingerprint ${match[1].slice(0, 12)}… ≠ run log ${logSha.slice(0, 12)}…`);
-    const cards = (html.match(/<li class="pr" data-key="/g) ?? []).length;
-    if (cards !== expected.length) issues.push(`HTML has ${cards} PR card(s), expected ${expected.length}`);
-    for (const pr of expected) {
-      if (!html.includes(`href="${escapeAttr(pr.url)}"`)) issues.push(`HTML has no link for ${pr.url}`);
-    }
-  }
-  if (hasMd && expected.length) {
-    const md = readFileSync(mdFile, "utf8");
-    for (const pr of expected) {
-      if (!md.includes(`](${pr.url})`)) issues.push(`Markdown has no PR link for ${pr.url}`);
-    }
-  }
+  if (hasHtml) checkReportHtml(readFileSync(htmlFile, "utf8"), logSha, expected, issues);
+  if (hasMd && expected.length) checkReportMarkdown(readFileSync(mdFile, "utf8"), expected, issues);
   if (issues.length) return { id: "report", status: "fail", detail: `${issues.length} report mismatch(es)`, issues };
   return { id: "report", status: "ok", detail: `HTML fingerprint matches run log (${logSha.slice(0, 12)}…) · ${expected.length} PR card(s) & links match` };
 }
@@ -254,7 +264,8 @@ export function checkSonar(evidence, config, expected, unreviewed) {
     const missing = unreviewed.filter((key) => !stillOpen.includes(key));
     if (missing.length) soft.push(`${missing.length} non-PR finding(s) no longer open on main (fixed by a human?): ${missing.slice(0, 5).join(", ")}`);
   }
-  const summary = `${expected.length} finding(s) gone on ${prefix}/* branches · gates OK on ${prefix}-gate/*${notes.length ? ` · ${notes.join(" · ")}` : ""}`;
+  const notesPart = notes.length ? ` · ${notes.join(" · ")}` : "";
+  const summary = `${expected.length} finding(s) gone on ${prefix}/* branches · gates OK on ${prefix}-gate/*${notesPart}`;
   if (issues.length) return { id: "sonar", status: "fail", detail: `${issues.length} SonarQube problem(s)`, issues: [...issues, ...soft] };
   if (soft.length) return { id: "sonar", status: "warn", detail: summary, issues: soft };
   return { id: "sonar", status: "ok", detail: summary };
@@ -370,7 +381,8 @@ const MARKS = { ok: "✓", warn: "!", fail: "✗", skip: "–" };
 const MAX_ISSUES = 8;
 
 export function renderAudit(report) {
-  const title = `Audit ${report.shiftId}${report.project ? ` (${report.project})` : ""}`;
+  const projectPart = report.project ? ` (${report.project})` : "";
+  const title = `Audit ${report.shiftId}${projectPart}`;
   const lines = [title];
   for (const check of report.checks) {
     lines.push(`${MARKS[check.status] ?? "?"} ${check.id.padEnd(7)} ${check.detail}`);
