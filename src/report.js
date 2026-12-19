@@ -671,10 +671,63 @@ function itemList(items) {
   return `<ul class="items">\n${rows}\n</ul>`;
 }
 
+function parseResumeMessage(message) {
+  if (typeof message !== "string" || !message.startsWith("Resumed at ")) return null;
+  const rest = message.slice("Resumed at ".length);
+  const open = rest.indexOf(" (");
+  const close = rest.indexOf(")", open + 2);
+  if (open === -1 || close === -1) return null;
+  const where = rest.slice(0, open);
+  const cut = where.lastIndexOf(" ");
+  if (cut === -1) return null;
+  const kind = where.slice(0, cut);
+  const position = where.slice(cut + 1);
+  const key = rest.slice(open + 2, close);
+  let tail = rest.slice(close + 1);
+  if (tail.startsWith(", ")) tail = tail.slice(2);
+  let attempt = "";
+  if (tail.startsWith("attempt ")) {
+    const stepMark = tail.indexOf(", step=");
+    if (stepMark === -1) return null;
+    attempt = tail.slice("attempt ".length, stepMark);
+    tail = tail.slice(stepMark + 2);
+  }
+  if (!tail.startsWith("step=")) return null;
+  const step = tail.slice("step=".length);
+  if (!kind || !position || !key || !step) return null;
+  return { kind, position, key, attempt, step };
+}
+
+function formatResumeClock(ts) {
+  const ms = Date.parse(ts);
+  if (!Number.isFinite(ms)) return null;
+  const d = new Date(ms);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  const ss = String(d.getUTCSeconds()).padStart(2, "0");
+  return { time: `${hh}:${mm}:${ss}`, date: `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}` };
+}
+
 function resumeRow(resume) {
-  const ts = escapeHtml(resume.ts ?? "");
-  const message = escapeHtml(resume.message || "resumed");
-  return `<li><time>${ts}</time><span>${message}</span></li>`;
+  const esc = escapeHtml;
+  const rawTs = resume.ts ?? "";
+  const rawMessage = resume.message || "resumed";
+  const clock = formatResumeClock(rawTs);
+  const parsed = parseResumeMessage(rawMessage);
+  const timeHtml = clock
+    ? `<time datetime="${esc(rawTs)}" title="${esc(rawTs)}">${esc(clock.time)}<span>${esc(clock.date)} · UTC</span></time>`
+    : `<time datetime="${esc(rawTs)}">${esc(rawTs)}</time>`;
+  let infoHtml;
+  if (parsed) {
+    const pills = ['<span class="pill pill-green">Resumed</span>'];
+    pills.push(`<span class="pill pill-stone">${esc(parsed.kind)} ${esc(parsed.position)}</span>`);
+    if (parsed.attempt) pills.push(`<span class="pill pill-blue">attempt ${esc(parsed.attempt)}</span>`);
+    pills.push(`<span class="pill pill-stone">step ${esc(parsed.step)}</span>`);
+    infoHtml = `<div class="resume-info" title="${esc(rawMessage)}"><div class="resume-tags">${pills.join("")}</div><code class="resume-key">${esc(parsed.key)}</code></div>`;
+  } else {
+    infoHtml = `<div class="resume-info"><p class="resume-raw">${esc(rawMessage)}</p></div>`;
+  }
+  return `<li class="resume-entry"><span class="resume-dot" aria-hidden="true"></span><div class="resume-when">${timeHtml}</div>${infoHtml}</li>`;
 }
 
 function resumeList(resumes) {
@@ -868,8 +921,16 @@ mark { background: #fff3d1; color: inherit; border-radius: 3px; padding: 0 1px; 
 .items li code { font-family: var(--font-body); background: #fff; border: 1px solid var(--line); border-radius: 7px; padding: 1px 6px; font-size: 11px; }
 .items .loc { font-size: 12.5px; }
 .reason { color: #4a463e; font-size: 13.5px; line-height: 1.5; word-break: break-word; }
-.log li { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: start; padding: 13px 15px; border-radius: 14px; background: #faf8f3; border: 1px solid #f0ece3; font-size: 13.5px; }
-.log time { font-family: var(--font-mono); font-size: 11px; color: #fff; background: var(--ink); padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.log { position: relative; gap: 16px; }
+.log::before { content: ""; position: absolute; left: 5px; top: 12px; bottom: 12px; width: 2px; border-radius: 2px; background: #e6e1d6; }
+.log li.resume-entry { position: relative; display: grid; grid-template-columns: 12px 118px minmax(0, 1fr); column-gap: 14px; align-items: start; padding: 0; background: none; border: 0; font-size: 13.5px; }
+.resume-dot { position: relative; z-index: 1; width: 12px; height: 12px; margin-top: 14px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px var(--card); }
+.resume-when time { display: grid; gap: 1px; padding-top: 7px; font-family: var(--font-display); font-size: 15px; font-weight: 700; letter-spacing: -.01em; line-height: 1.25; color: var(--ink); font-variant-numeric: tabular-nums; }
+.resume-when time span { font-family: var(--font-body); font-size: 11px; font-weight: 600; letter-spacing: .01em; color: var(--muted); }
+.resume-info { min-width: 0; background: #faf8f3; border: 1px solid #f0ece3; border-radius: 16px; padding: 10px 14px; display: grid; gap: 8px; }
+.resume-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.resume-key { justify-self: start; font-family: var(--font-body); font-size: 11px; line-height: 1.5; color: #8a8579; background: #fff; border: 1px solid #f0ece3; border-radius: 7px; padding: 1px 6px; }
+.resume-raw { margin: 0; color: #4a463e; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .url { word-break: break-all; color: var(--muted); font-size: 12px; }
 footer { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; display: grid; gap: 4px; }
 .shortcuts { font-size: 11.5px; color: #8a8579; }
@@ -968,7 +1029,7 @@ html[data-theme="dark"] .toc .count { color: #b9b3a5; }
 html[data-theme="dark"] .chip-dot.pill-stone { background: #8a8579; }
 html[data-theme="dark"] h2, html[data-theme="dark"] .pr-cost, html[data-theme="dark"] .pr-checks, html[data-theme="dark"] .shown, html[data-theme="dark"] .sort-label, html[data-theme="dark"] .pr-key, html[data-theme="dark"] .proof-body dt, html[data-theme="dark"] .pr-proof summary { color: var(--muted); }
 html[data-theme="dark"] .pr-key { background: #26231f; border-color: #35312a; }
-html[data-theme="dark"] .pr, html[data-theme="dark"] .proof-body, html[data-theme="dark"] .items li, html[data-theme="dark"] .log li { background: #1f1d19; border-color: #35312a; }
+html[data-theme="dark"] .pr, html[data-theme="dark"] .proof-body, html[data-theme="dark"] .items li, html[data-theme="dark"] .resume-info { background: #1f1d19; border-color: #35312a; }
 html[data-theme="dark"] .pr-summary, html[data-theme="dark"] .pr-passed, html[data-theme="dark"] .recap span, html[data-theme="dark"] .reason, html[data-theme="dark"] .legend dd, html[data-theme="dark"] .proof-body dd, html[data-theme="dark"] .tl-note, html[data-theme="dark"] .pr-rule, html[data-theme="dark"] .picker-opt { color: #d3cec2; }
 html[data-theme="dark"] .recap span, html[data-theme="dark"] .items li code, html[data-theme="dark"] .tl-track { background: #26231f; }
 html[data-theme="dark"] .tl-patrol { background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .1) 0 2px, transparent 2px 7px); }
@@ -976,7 +1037,9 @@ html[data-theme="dark"] .tl-seg { box-shadow: inset -1px 0 0 rgba(255, 255, 255,
 html[data-theme="dark"] .tl-seg::after { background: #f3f0e9; color: #171513; }
 html[data-theme="dark"] .tl-seg:focus-visible { outline-color: #8ab4ff; }
 html[data-theme="dark"] .pr-num a { background: #f3f0e9; border-color: #f3f0e9; color: #171513; }
-html[data-theme="dark"] .log time { background: #2f2c26; color: #f3f0e9; }
+html[data-theme="dark"] .log::before { background: #37332c; }
+html[data-theme="dark"] .resume-key { background: #26231f; border-color: #35312a; color: #a8a295; }
+html[data-theme="dark"] .resume-raw { color: #d3cec2; }
 html[data-theme="dark"] .scariest { color: #d3cec2; }
 html[data-theme="dark"] .to-top { background: #f3f0e9; color: #171513; border-color: #f3f0e9; }
 html[data-theme="dark"] .to-top:hover { background: #fff; color: #171513; }
@@ -1016,8 +1079,11 @@ html[data-theme="dark"] .pr:has(.pr-check:checked) { border-color: #7aa6ff; }
   .pr-bulk { left: 12px; right: 12px; transform: none; justify-content: center; flex-wrap: wrap; }
   .pr-check { width: 22px; height: 22px; }
   .legend dl div { grid-template-columns: 1fr; gap: 4px; }
-  .log li { grid-template-columns: 1fr; gap: 6px; }
-  .log time { justify-self: start; }
+  .log li.resume-entry { grid-template-columns: 12px minmax(0, 1fr); row-gap: 8px; column-gap: 10px; }
+  .resume-dot { grid-row: 1 / span 2; margin-top: 12px; }
+  .resume-when { grid-column: 2; }
+  .resume-when time { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding-top: 4px; }
+  .resume-info { grid-column: 2; }
 }
 @media (max-width: 420px) {
   .stat-value { font-size: 20px; }
