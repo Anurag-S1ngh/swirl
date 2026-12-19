@@ -160,7 +160,6 @@ const STYLE = `
 body { margin: 0; background: radial-gradient(900px 420px at 100% -8%, #e9f1ff 0%, rgba(233, 241, 255, 0) 62%), radial-gradient(700px 380px at -8% 18%, #fff3d6 0%, rgba(255, 243, 214, 0) 60%), var(--paper); color: var(--ink); font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
 main { max-width: 860px; margin: 0 auto; padding: 64px 24px 72px; }
 h1 { margin: 0; font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Segoe UI", system-ui, sans-serif; font-size: clamp(36px, 5.8vw, 54px); font-weight: 800; letter-spacing: -.03em; line-height: 1; }
-h1 .accent { color: #f0552d; }
 .sub { margin: 14px 0 22px; color: var(--muted); font-size: 15px; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
 .totals { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 0 0 22px; padding: 16px 20px; background: var(--card); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
@@ -215,7 +214,7 @@ ${STYLE}
 <body>
 <main>
 <header>
-<h1>${escapeHtml(projectName)} shift history<span class="accent">.</span></h1>
+<h1>${escapeHtml(projectName)} shift history</h1>
 <p class="sub">Every committed morning report in <code>runs/</code>, newest first.</p>
 </header>
 ${totalsHtml(sorted)}
