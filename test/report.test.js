@@ -481,6 +481,34 @@ test("log SHA-256 fingerprint renders in the footer when provided", () => {
   assert.ok(html.includes("shasum -a 256 runs/shift-2026-12-16T22-00-00-000Z-ab12cd34.jsonl"));
 });
 
+test("audit seal shows the placeholder until audited and the verdict once stamped", () => {
+  const plain = buildReport({ project, ledger: makeLedger(), events, now: NOW }).html;
+  assert.ok(plain.includes('<p class="audit-seal" id="audit-seal">Audit: not run yet'));
+  assert.ok(plain.includes("npm run audit -- --write"));
+  const sealed = buildReport({
+    project,
+    ledger: makeLedger(),
+    events,
+    now: NOW,
+    audit: { ok: true, passed: 5, warned: 0, failed: 0, skipped: 0, auditedAt: "2026-12-17T08:15:00.000Z", shiftId: "shift-2026-12-16T22-00-00-000Z-ab12cd34" }
+  }).html;
+  assert.ok(sealed.includes('class="seal-badge seal-ok"'));
+  assert.ok(sealed.includes("✓ Audited"));
+  assert.ok(sealed.includes("PASS — 5 passed"));
+  assert.ok(sealed.includes("2026-12-17 08:15 UTC"));
+  assert.ok(sealed.includes('href="shift-2026-12-16T22-00-00-000Z-ab12cd34.audit.json"'));
+  const failed = buildReport({
+    project,
+    ledger: makeLedger(),
+    events,
+    now: NOW,
+    audit: { ok: false, passed: 3, warned: 0, failed: 2, skipped: 1, auditedAt: "2026-12-17T08:15:00.000Z", shiftId: "s" }
+  }).html;
+  assert.ok(failed.includes('class="seal-badge seal-fail"'));
+  assert.ok(failed.includes("✗ Audit failed"));
+  assert.ok(failed.includes("FAIL — 3 passed, 2 failed, 1 skipped"));
+});
+
 test("the inline report script is valid JavaScript", async () => {
   const { html } = build();
   const start = html.indexOf("<script>") + "<script>".length;

@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { auditSealHtml } from "./report.js";
 import { hasSecret } from "./runlog.js";
 import { createSonarClient } from "./sonar.js";
 import { readJson } from "./store.js";
@@ -379,6 +380,113 @@ export async function runAudit(config, { shiftId, offline = false, probes = {}, 
 
 const MARKS = { ok: "✓", warn: "!", fail: "✗", skip: "–" };
 const MAX_ISSUES = 8;
+
+/** Shift ids that have a run log in runs/, newest first. */
+export function listShiftIds(runsDir) {
+  if (!existsSync(runsDir)) return [];
+  return readdirSync(runsDir)
+    .filter((name) => name.endsWith(".jsonl"))
+    .map((name) => name.slice(0, -".jsonl".length))
+    .sort()
+    .reverse();
+}
+
+export function readAttestation(runsDir, shiftId) {
+  const file = join(runsDir, `${shiftId}.audit.json`);
+  if (!existsSync(file)) return null;
+  try {
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    return data && typeof data === "object" ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Machine-readable record of one audit run, stored as runs/<shiftId>.audit.json. */
+export function attestationFor(report) {
+  return {
+    schema: 1,
+    project: report.project ?? "",
+    shiftId: report.shiftId,
+    logSha256: report.logSha256,
+    auditedAt: new Date().toISOString(),
+    ok: report.ok === true,
+    passed: report.passed,
+    warned: report.warned,
+    failed: report.failed,
+    skipped: report.skipped,
+    expectedPrs: report.expectedPrs,
+    checks: report.checks
+  };
+}
+
+export function writeAttestation(config, report) {
+  const attestation = attestationFor(report);
+  const file = join(config.runsDir, `${report.shiftId}.audit.json`);
+  writeFileSync(file, `${JSON.stringify(attestation, null, 2)}\n`);
+  return { file, attestation };
+}
+
+/** Put the latest verdict into a report footer (replacing the placeholder or an older seal). */
+export function applyAuditSeal(html, attestation) {
+  const block = auditSealHtml(attestation);
+  const pattern = /<p class="audit-seal" id="audit-seal">[\s\S]*?<\/p>/;
+  if (pattern.test(html)) return html.replace(pattern, block);
+  return html.replace("</footer>", `${block}\n</footer>`);
+}
+
+export function sealShiftReport(config, report) {
+  const { file, attestation } = writeAttestation(config, report);
+  const htmlFile = join(config.runsDir, `${report.shiftId}.report.html`);
+  let htmlPatched = false;
+  if (existsSync(htmlFile)) {
+    const html = readFileSync(htmlFile, "utf8");
+    writeFileSync(htmlFile, applyAuditSeal(html, attestation));
+    htmlPatched = true;
+  }
+  return { attestationFile: file, htmlFile, htmlPatched };
+}
+
+/** Audit every shift in runs/, newest first. */
+export async function runAuditAll(config, { offline = false, probes = {}, project } = {}) {
+  const reports = [];
+  for (const shiftId of listShiftIds(config.runsDir)) {
+    reports.push(await runAudit(config, { shiftId, offline, probes, project }));
+  }
+  const failed = reports.filter((report) => !report.ok).length;
+  return {
+    project: project ?? "",
+    offline,
+    ok: failed === 0,
+    count: reports.length,
+    passedShifts: reports.length - failed,
+    failedShifts: failed,
+    reports
+  };
+}
+
+function auditCounts(report) {
+  const parts = [`${report.passed} passed`];
+  if (report.warned) parts.push(`${report.warned} warning${report.warned === 1 ? "" : "s"}`);
+  if (report.failed) parts.push(`${report.failed} failed`);
+  if (report.skipped) parts.push(`${report.skipped} skipped`);
+  return parts.join(", ");
+}
+
+export function renderAuditAll(bundle) {
+  const pluralShifts = bundle.count === 1 ? "" : "s";
+  const heading = bundle.project ? `${bundle.project} audit — ${bundle.count} shift${pluralShifts}` : `Audit — ${bundle.count} shift${pluralShifts}`;
+  const lines = [heading];
+  for (const report of bundle.reports) {
+    const mark = report.ok ? "PASS" : "FAIL";
+    lines.push(`${mark}  ${report.shiftId} · ${auditCounts(report)}`);
+    if (!report.ok) {
+      for (const check of report.checks.filter((item) => item.status === "fail")) lines.push(`        ✗ ${check.id}: ${check.detail}`);
+    }
+  }
+  lines.push(`${bundle.passedShifts} of ${bundle.count} shift${pluralShifts} passed`);
+  return lines.join("\n");
+}
 
 export function renderAudit(report) {
   const projectPart = report.project ? ` (${report.project})` : "";

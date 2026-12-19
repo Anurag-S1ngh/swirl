@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "project": "Swirl",
+  "shiftId": "shift-2026-12-17T16-05-49-060Z-1f19ade1",
+  "logSha256": "aa44e691956991387bef1c6538ad89e57d2bf251da27b97602db02788c9341b8",
+  "auditedAt": "2026-12-19T19:54:15.244Z",
+  "ok": true,
+  "passed": 4,
+  "warned": 0,
+  "failed": 0,
+  "skipped": 1,
+  "expectedPrs": 23,
+  "checks": [
+    {
+      "id": "log",
+      "status": "ok",
+      "detail": "217 events · 0 malformed · no secrets"
+    },
+    {
+      "id": "ledger",
+      "status": "skip",
+      "detail": "no local ledger for this shift (log-only audit)"
+    },
+    {
+      "id": "report",
+      "status": "ok",
+      "detail": "HTML fingerprint matches run log (aa44e6919569…) · 23 PR card(s) & links match"
+    },
+    {
+      "id": "github",
+      "status": "ok",
+      "detail": "23 draft PR(s) open on Anurag-S1ngh/uptime-kuma · head branches match swirl/*"
+    },
+    {
+      "id": "sonar",
+      "status": "ok",
+      "detail": "23 finding(s) gone on swirl/* branches · gates OK on swirl-gate/* · 5/5 non-PR finding(s) still open on main"
+    }
+  ]
+}

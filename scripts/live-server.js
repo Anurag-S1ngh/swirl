@@ -1,22 +1,29 @@
 #!/usr/bin/env node
 /**
  * Local live dashboard for a running shift.
- *   /live      -> dashboard page (polls /api/live every 2.5s)
- *   /api/live  -> JSON snapshot from .state/ledger.json + latest events in runs/*.jsonl
- *   /report    -> redirect to the latest report in runs/ (once written)
- *   /runs/<f>  -> serves files from runs/
- * Run with: npm run live   (PORT=4317 by default)
+ *   /live         -> dashboard page (Server-Sent Events from /api/events)
+ *   /api/live     -> JSON snapshot from .state/ledger.json + latest events in runs/*.jsonl
+ *   /api/events   -> text/event-stream of snapshots (initial, on change, and every second)
+ *   /api/control  -> POST {"action":"pause"|"unpause"|"stop"} (localhost only; uses the same
+ *                    PAUSE/STOP sentinels + SIGTERM as `npm run pause|unpause|stop`)
+ *   /report       -> redirect to the latest report in runs/ (once written)
+ *   /runs/<f>     -> serves files from runs/
+ * Run with: npm run live   (PORT=4317 by default; SHIFT_STATE_DIR / SHIFT_RUNS_DIR override paths)
  */
 import { createServer } from "node:http";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { activeLock, clearPause, isPaused, requestPause, requestStop, stopFileExists } from "../src/control.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const STATE = join(ROOT, ".state");
-const RUNS = join(ROOT, "runs");
+const STATE = resolve(ROOT, process.env.SHIFT_STATE_DIR || ".state");
+const RUNS = resolve(ROOT, process.env.SHIFT_RUNS_DIR || "runs");
 const PORT = Number(process.env.PORT || process.argv[2] || 4317);
 const DONE_STATUSES = new Set(["pr_opened", "fixed", "refactored", "skipped", "failed", "reverted"]);
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const CONTROL_ACTIONS = new Set(["pause", "unpause", "stop"]);
+const MAX_BODY_BYTES = 4096;
 
 function readJson(file) {
   try {
@@ -86,6 +93,7 @@ function buildSnapshot() {
   const log = latestLogEvents(12);
   const cost = Number(ledger.costUsd) || 0;
   const budget = Number(ledger.budgets?.maxUsdPerShift) || 0;
+  const lock = activeLock(STATE);
   return {
     ok: true,
     shiftId: ledger.shiftId ?? "",
@@ -93,6 +101,9 @@ function buildSnapshot() {
     startedAt: ledger.startedAt ?? "",
     finishedAt: ledger.finishedAt ?? null,
     stoppedReason: ledger.stoppedReason ?? null,
+    paused: isPaused(STATE),
+    stopRequested: stopFileExists(STATE),
+    running: Boolean(lock),
     done,
     total: queue.length,
     counts,
@@ -126,7 +137,15 @@ body { margin: 0; background: radial-gradient(900px 420px at 100% -8%, #e9f1ff 0
 main { max-width: 860px; margin: 0 auto; padding: 56px 24px 72px; }
 h1 { margin: 0; font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Segoe UI", system-ui, sans-serif; font-size: clamp(34px, 5.4vw, 52px); font-weight: 800; letter-spacing: -.03em; line-height: 1; }
 h1 .accent { color: #f0552d; }
-.sub { margin: 14px 0 24px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.sub { margin: 14px 0 16px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 22px; }
+.controls[hidden] { display: none; }
+.btn { appearance: none; border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 999px; padding: 7px 15px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: border-color .15s ease, opacity .15s ease; }
+.btn:hover { border-color: #cfc9bc; }
+.btn:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.stop { color: #8a2a10; }
+.hint { color: var(--muted); font-size: 12px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 20px 22px; margin-bottom: 16px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
 .card h2 { margin: 0 0 12px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #777164; }
 .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
@@ -153,6 +172,11 @@ h1 .accent { color: #f0552d; }
 <header>
 <h1>${name} live shift<span class="accent">.</span></h1>
 <p class="sub" id="status-line">Connecting…</p>
+<div class="controls" id="controls" hidden>
+<button type="button" class="btn" id="btn-pause">Pause</button>
+<button type="button" class="btn stop" id="btn-stop">Stop shift</button>
+<span class="hint" id="control-hint">Pause holds before the next step · Stop finishes the in-flight step, writes the report and exits</span>
+</div>
 </header>
 <section class="card">
 <div class="row"><b id="progress-count">– / –</b><span id="elapsed"></span></div>
@@ -185,14 +209,34 @@ h1 .accent { color: #f0552d; }
     return start ? fmtSpan(start, new Date().toISOString()) + " elapsed" : "";
   }
   function shortTime(ts) { return ts ? String(ts).slice(11, 19) : ""; }
+  var controls = $("controls");
+  var pauseBtn = $("btn-pause");
+  var stopBtn = $("btn-stop");
+  var current = null;
+
+  function renderControls(d) {
+    var finished = Boolean(d.finishedAt);
+    var paused = Boolean(d.paused);
+    controls.hidden = false;
+    pauseBtn.textContent = paused ? "Unpause" : "Pause";
+    pauseBtn.setAttribute("data-next", paused ? "unpause" : "pause");
+    pauseBtn.disabled = finished;
+    stopBtn.disabled = finished || Boolean(d.stopRequested);
+    stopBtn.textContent = d.stopRequested ? "Stopping…" : "Stop shift";
+  }
+
   function render(d) {
     if (!d || !d.ok) {
+      controls.hidden = true;
       $("status-line").textContent = d && d.error ? d.error : "Waiting for the first snapshot…";
       return;
     }
+    current = d;
     var running = !d.finishedAt && !d.stoppedReason;
     var state = running ? "Running" : d.stoppedReason ? "Stopped: " + d.stoppedReason : "Finished";
-    $("status-line").textContent = state + " · " + d.shiftId + " · updated " + new Date(d.updatedAt).toLocaleTimeString();
+    if (running && d.paused) state = "Paused";
+    if (running && d.stopRequested) state = "Stopping…";
+    $("status-line").textContent = state + " · " + d.shiftId + " · live " + new Date(d.updatedAt).toLocaleTimeString();
     $("progress-count").textContent = d.done + " / " + d.total + " done";
     $("elapsed").textContent = d.finishedAt ? fmtSpan(d.startedAt, d.finishedAt) + " total" : fmtElapsed(d.startedAt);
     $("progress-fill").style.width = (d.total ? Math.round((d.done / d.total) * 100) : 0) + "%";
@@ -211,14 +255,38 @@ h1 .accent { color: #f0552d; }
       return "<li><time>" + esc(shortTime(e.ts)) + "</time><span>" + esc(line.slice(0, 170)) + "</span></li>";
     });
     list.innerHTML = rows.join("");
+    renderControls(d);
   }
-  function poll() {
-    fetch("/api/live").then(function (r) { return r.json(); }).then(render).catch(function (error) {
-      $("status-line").textContent = "Lost connection to the shift: " + error;
-    });
+
+  function setAction(action) {
+    pauseBtn.disabled = true;
+    stopBtn.disabled = true;
+    fetch("/api/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: action })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { if (data && data.snapshot) render(data.snapshot); })
+      .catch(function () {})
+      .then(function () { if (current) renderControls(current); });
   }
-  poll();
-  setInterval(poll, 2500);
+
+  pauseBtn.addEventListener("click", function () { setAction(pauseBtn.getAttribute("data-next") || "pause"); });
+  stopBtn.addEventListener("click", function () { setAction("stop"); });
+
+  function connect() {
+    if (!window.EventSource) {
+      $("status-line").textContent = "This browser has no EventSource — use a current browser.";
+      return;
+    }
+    var stream = new EventSource("/api/events");
+    stream.onmessage = function (event) {
+      try { render(JSON.parse(event.data)); } catch (error) { /* ignore a malformed frame */ }
+    };
+    stream.onerror = function () { $("status-line").textContent = "Reconnecting to the shift…"; };
+  }
+  connect();
 })();
 </script>
 </body>
@@ -230,6 +298,8 @@ function send(res, status, type, body) {
   res.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store" });
   res.end(body);
 }
+
+const jsonSend = (res, status, payload) => send(res, status, "application/json; charset=utf-8", JSON.stringify(payload));
 
 function serveRunFile(name, res) {
   if (!name || name.includes("/") || name.includes("..") || name.includes("\\")) return send(res, 404, "text/plain; charset=utf-8", "Not found");
@@ -244,9 +314,113 @@ function serveRunFile(name, res) {
   send(res, 200, type, body);
 }
 
+/* ---------- SSE broadcast ---------- */
+
+const sseClients = new Set();
+
+function sseSend(res, snapshot) {
+  try {
+    res.write(`data: ${JSON.stringify(snapshot)}\n\n`);
+  } catch {
+    sseClients.delete(res);
+  }
+}
+
+function broadcast() {
+  if (!sseClients.size) return;
+  const snapshot = buildSnapshot();
+  for (const client of sseClients) sseSend(client, snapshot);
+}
+
+function handleEvents(req, res) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-store",
+    Connection: "keep-alive"
+  });
+  res.write("retry: 1500\n\n");
+  sseSend(res, buildSnapshot());
+  sseClients.add(res);
+  req.on("close", () => sseClients.delete(res));
+}
+
+/* ---------- localhost controls ---------- */
+
+function readBody(req, maxBytes = MAX_BODY_BYTES) {
+  return new Promise((resolveBody, rejectBody) => {
+    let raw = "";
+    let tooLarge = false;
+    req.on("data", (chunk) => {
+      if (tooLarge) return;
+      raw += chunk;
+      if (raw.length > maxBytes) {
+        tooLarge = true;
+        rejectBody(new Error("request body too large"));
+      }
+    });
+    req.on("end", () => {
+      if (!tooLarge) resolveBody(raw);
+    });
+    req.on("error", rejectBody);
+  });
+}
+
+function applyControl(action) {
+  if (action === "pause") {
+    requestPause(STATE, "dashboard");
+    return { ok: true, action, paused: true };
+  }
+  if (action === "unpause") {
+    clearPause(STATE);
+    return { ok: true, action, paused: false };
+  }
+  requestStop(STATE, "dashboard");
+  const lock = activeLock(STATE);
+  let signalled = false;
+  if (lock) {
+    try {
+      process.kill(lock.pid, "SIGTERM");
+      signalled = true;
+    } catch {
+      signalled = false;
+    }
+  }
+  return { ok: true, action: "stop", stopRequested: true, signalled, pid: lock?.pid ?? null };
+}
+
+async function handleControl(req, res) {
+  if (req.method !== "POST") return jsonSend(res, 405, { ok: false, error: "POST only" });
+  if (!LOOPBACK.has(req.socket.remoteAddress ?? "")) return jsonSend(res, 403, { ok: false, error: "localhost only" });
+  let raw = "";
+  try {
+    raw = await readBody(req);
+  } catch {
+    return jsonSend(res, 413, { ok: false, error: "request body too large" });
+  }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(raw || "{}");
+  } catch {
+    return jsonSend(res, 400, { ok: false, error: "invalid JSON" });
+  }
+  const action = typeof parsed?.action === "string" ? parsed.action.trim().toLowerCase() : "";
+  if (!CONTROL_ACTIONS.has(action)) return jsonSend(res, 400, { ok: false, error: "unknown action" });
+  const outcome = applyControl(action);
+  const snapshot = buildSnapshot();
+  for (const client of sseClients) sseSend(client, snapshot);
+  return jsonSend(res, 200, { ...outcome, snapshot });
+}
+
+/* ---------- server ---------- */
+
 const server = createServer((req, res) => {
   const path = (req.url || "/").split("?")[0];
-  if (path === "/api/live") return send(res, 200, "application/json; charset=utf-8", JSON.stringify(buildSnapshot()));
+  if (path === "/api/live") return jsonSend(res, 200, buildSnapshot());
+  if (path === "/api/events") return handleEvents(req, res);
+  if (path === "/api/control") {
+    handleControl(req, res).catch(() => jsonSend(res, 500, { ok: false, error: "control failed" }));
+    return;
+  }
   if (path === "/" || path === "/live" || path === "/live.html") return send(res, 200, "text/html; charset=utf-8", renderPage(projectName()));
   if (path === "/report") {
     const latest = latestReport();
@@ -257,12 +431,20 @@ const server = createServer((req, res) => {
   }
   if (path.startsWith("/runs/")) {
     let decoded = "";
-    try { decoded = decodeURIComponent(path.slice(6)); } catch { decoded = ""; }
+    try {
+      decoded = decodeURIComponent(path.slice(6));
+    } catch {
+      decoded = "";
+    }
     return serveRunFile(decoded, res);
   }
-  send(res, 404, "text/plain; charset=utf-8", "Not found");
+  return send(res, 404, "text/plain; charset=utf-8", "Not found");
 });
 
+setInterval(broadcast, 1000);
+
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`${projectName()} live dashboard: http://127.0.0.1:${PORT}/live`);
+  const address = server.address();
+  const shown = typeof address === "object" && address ? address.port : PORT;
+  console.log(`${projectName()} live dashboard: http://127.0.0.1:${shown}/live`);
 });

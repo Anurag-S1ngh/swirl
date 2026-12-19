@@ -4,7 +4,18 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { latestShift, renderAudit, runAudit } from "../src/audit.js";
+import {
+  applyAuditSeal,
+  attestationFor,
+  listShiftIds,
+  readAttestation,
+  renderAudit,
+  renderAuditAll,
+  runAudit,
+  runAuditAll,
+  sealShiftReport
+} from "../src/audit.js";
+import { auditSealHtml } from "../src/report.js";
 import { loadConfig } from "../src/config.js";
 
 const SHIFT = "shift-2026-12-17T18-00-00-000Z-aaaaaaaa";
@@ -83,6 +94,7 @@ function setup(t, options = {}) {
 }
 
 const checkOf = (report, id) => report.checks.find((check) => check.id === id);
+const latestShift = (dir) => listShiftIds(dir)[0] ?? null;
 
 test("a clean shift passes all five checks (log, ledger, report, GitHub, SonarQube)", async (t) => {
   const s = setup(t);
@@ -257,4 +269,87 @@ test("latestShift picks the newest log and unknown shifts fail loudly", async (t
   assert.equal(latestShift(base), "shift-2026-12-18T18-00-00-000Z-aaaaaaaa");
   const s = setup(t);
   await assert.rejects(() => runAudit(s.config, { shiftId: "shift-missing", offline: true }), /no run log for shift shift-missing/);
+});
+
+test("audit seals: attestation JSON is written and the report footer is stamped once (replaced on re-audit)", async (t) => {
+  const s = setup(t);
+  const report = await runAudit(s.config, { probes: s.probes, project: "Demo" });
+  const sealed = sealShiftReport(s.config, report);
+  assert.equal(sealed.htmlPatched, true);
+  assert.equal(sealed.attestationFile, join(s.runsDir, `${SHIFT}.audit.json`));
+  const att = JSON.parse(readFileSync(sealed.attestationFile, "utf8"));
+  assert.equal(att.schema, 1);
+  assert.equal(att.project, "Demo");
+  assert.equal(att.shiftId, SHIFT);
+  assert.equal(att.ok, true);
+  assert.equal(att.logSha256, s.sha);
+  assert.equal(att.passed, 5);
+  assert.equal(att.checks.length, 5);
+  assert.ok(Number.isFinite(Date.parse(att.auditedAt)));
+  assert.deepEqual(readAttestation(s.runsDir, SHIFT), att);
+  assert.equal(readAttestation(s.runsDir, "missing"), null);
+  assert.equal(attestationFor(report).shiftId, SHIFT);
+  const html = readFileSync(s.htmlFile, "utf8");
+  assert.ok(html.includes('class="seal-badge seal-ok"'));
+  assert.ok(html.includes("✓ Audited"));
+  assert.ok(html.includes(`href="${SHIFT}.audit.json"`));
+  assert.equal((html.match(/id="audit-seal"/g) ?? []).length, 1);
+
+  const failed = { ...report, ok: false, passed: 3, failed: 2 };
+  const resealed = sealShiftReport(s.config, failed);
+  assert.equal(resealed.htmlPatched, true);
+  const html2 = readFileSync(s.htmlFile, "utf8");
+  assert.ok(html2.includes('class="seal-badge seal-fail"'));
+  assert.ok(html2.includes("✗ Audit failed"));
+  assert.equal((html2.match(/id="audit-seal"/g) ?? []).length, 1);
+  assert.ok(!html2.includes("seal-badge seal-ok"));
+  assert.equal(readAttestation(s.runsDir, SHIFT).ok, false);
+});
+
+test("auditSealHtml placeholder and applyAuditSeal insert into a legacy footer and escape values", () => {
+  assert.ok(auditSealHtml(null).includes("Audit: not run yet"));
+  const att = { schema: 1, shiftId: "s1", ok: true, passed: 4, warned: 1, failed: 0, skipped: 1, auditedAt: "2026-12-19T10:00:00.000Z", checks: [] };
+  const html = "<html><body><footer><p>old</p></footer></body></html>";
+  const patched = applyAuditSeal(html, att);
+  assert.ok(patched.includes('<p class="audit-seal" id="audit-seal"><span class="seal-badge seal-ok">✓ Audited</span>'));
+  assert.ok(patched.includes("PASS — 4 passed, 1 warning, 1 skipped"));
+  assert.ok(patched.includes("2026-12-19 10:00 UTC"));
+  assert.ok(patched.indexOf('id="audit-seal"') < patched.indexOf("</footer>"));
+  assert.ok(patched.startsWith("<html>"));
+  const odd = applyAuditSeal(html, { ...att, shiftId: "s<script>" });
+  assert.ok(odd.includes("s&lt;script&gt;.audit.json"));
+});
+
+test("--all audits every shift newest first, reports failures and renders a summary", async (t) => {
+  const s = setup(t);
+  const newer = "shift-2026-12-18T18-00-00-000Z-bbbbbbbb";
+  const logText = readFileSync(s.logFile, "utf8");
+  writeFileSync(join(s.runsDir, `${newer}.jsonl`), logText);
+  const sha = createHash("sha256").update(logText).digest("hex");
+  writeFileSync(join(s.runsDir, `${newer}.report.html`), `<footer>Run log SHA-256: <code>${sha}</code></footer><li class="pr" data-key="a"><a href="${s.urlA}">a</a></li><li class="pr" data-key="b"><a href="${s.urlB}">b</a></li>`);
+  writeFileSync(join(s.runsDir, `${newer}.report.md`), `- [a](${s.urlA})\n- [b](${s.urlB})\n`);
+  assert.deepEqual(listShiftIds(s.runsDir), [newer, SHIFT]);
+  const bundle = await runAuditAll(s.config, { offline: true, project: "Demo" });
+  assert.equal(bundle.count, 2);
+  assert.equal(bundle.ok, true);
+  assert.equal(bundle.passedShifts, 2);
+  assert.equal(bundle.failedShifts, 0);
+  assert.equal(bundle.reports[0].shiftId, newer);
+  assert.equal(bundle.reports[0].ok, true);
+  assert.equal(bundle.reports[1].shiftId, SHIFT);
+  const text = renderAuditAll(bundle);
+  assert.match(text, /^Demo audit — 2 shifts/);
+  assert.match(text, new RegExp(`PASS  ${newer} · 2 passed, 3 skipped`));
+  assert.match(text, new RegExp(`PASS  ${SHIFT} · 3 passed, 2 skipped`));
+  assert.match(text, /2 of 2 shifts passed$/);
+
+  writeFileSync(join(s.runsDir, `${newer}.report.html`), `<footer>Run log SHA-256: <code>${sha}</code></footer>`);
+  const bad = await runAuditAll(s.config, { offline: true, project: "Demo" });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.failedShifts, 1);
+  assert.equal(bad.reports[0].ok, false);
+  const badText = renderAuditAll(bad);
+  assert.match(badText, new RegExp(`FAIL  ${newer} ·`));
+  assert.match(badText, /✗ report: \d+ report mismatch/);
+  assert.match(badText, /1 of 2 shifts passed$/);
 });

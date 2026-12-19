@@ -1080,6 +1080,11 @@ a.pr-rule:hover { text-decoration: underline; text-underline-offset: 2px; }
 .bd-count { font-variant-numeric: tabular-nums; font-weight: 700; color: #3f3b34; }
 .fingerprint { font-size: 11.5px; color: #777164; overflow-wrap: anywhere; }
 .fingerprint code { font-size: 10.5px; }
+.audit-seal { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 2px 0 0; font-size: 12px; color: #555149; }
+.seal-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .01em; }
+.seal-ok { background: #e2f6ec; color: #0b5e3a; }
+.seal-fail { background: #ffe9e1; color: #8a2a10; }
+.audit-seal a { color: #1d4ed8; font-weight: 600; }
 html.presenting .toc, html.presenting .pr-tools, html.presenting .pr-proof summary, html.presenting .pr-bulk { display: none; }
 html.presenting .report-actions .chip:not(#present-toggle) { display: none; }
 html.presenting main { max-width: 1020px; padding-top: 48px; }
@@ -1143,6 +1148,10 @@ html[data-theme="dark"] .ok-dot { box-shadow: 0 0 0 3px rgba(22, 168, 102, .25);
 
 html[data-theme="dark"] .tl-legend { color: #bfb9ab; }
 html[data-theme="dark"] .bd-col h3, html[data-theme="dark"] .bd-count, html[data-theme="dark"] .bd-label, html[data-theme="dark"] .fingerprint, html[data-theme="dark"] .pr-group { color: #b9b3a5; }
+html[data-theme="dark"] .audit-seal { color: #b9b3a5; }
+html[data-theme="dark"] .seal-ok { background: #163d2b; color: #8ee0a6; }
+html[data-theme="dark"] .seal-fail { background: #43221b; color: #ffa898; }
+html[data-theme="dark"] .audit-seal a { color: #8ab4ff; }
 html[data-theme="dark"] .pr-bulk { background: #f3f0e9; color: #171513; }
 html[data-theme="dark"] .pr-bulk .chip { border-color: rgba(23, 21, 19, .3); color: #171513; }
 html[data-theme="dark"] .bd-bar { background: #2a2722; }
@@ -1352,6 +1361,32 @@ function subLine(project, shiftId) {
   if (!project.tagline) return idHtml;
   const tag = escapeHtml(project.tagline);
   return `${idHtml} · ${tag}`;
+}
+
+/** Footer seal: placeholder until audited, then the latest `npm run audit --write` verdict. */
+export function auditSealHtml(audit) {
+  const esc = escapeHtml;
+  if (!audit || typeof audit !== "object") {
+    return `<p class="audit-seal" id="audit-seal">Audit: not run yet — <code>npm run audit -- --write</code></p>`;
+  }
+  const ok = audit.ok === true;
+  const badge = ok ? `<span class="seal-badge seal-ok">✓ Audited</span>` : `<span class="seal-badge seal-fail">✗ Audit failed</span>`;
+  const counts = [];
+  if (Number.isFinite(Number(audit.passed))) counts.push(`${Number(audit.passed)} passed`);
+  const warned = Number(audit.warned) || 0;
+  const failed = Number(audit.failed) || 0;
+  const skipped = Number(audit.skipped) || 0;
+  if (warned > 0) counts.push(`${warned} warning${warned === 1 ? "" : "s"}`);
+  if (failed > 0) counts.push(`${failed} failed`);
+  if (skipped > 0) counts.push(`${skipped} skipped`);
+  const verdict = `${ok ? "PASS" : "FAIL"} — ${counts.join(", ")}`;
+  const parts = [badge, `<span>${esc(verdict)}</span>`];
+  if (typeof audit.auditedAt === "string" && audit.auditedAt) {
+    const when = `${audit.auditedAt.slice(0, 16).replace("T", " ")} UTC`;
+    parts.push(`<span>${esc(when)}</span>`);
+  }
+  if (typeof audit.shiftId === "string" && audit.shiftId) parts.push(`<a href="${esc(audit.shiftId)}.audit.json">attestation</a>`);
+  return `<p class="audit-seal" id="audit-seal">${parts.join(" · ")}</p>`;
 }
 
 function footerLinksHtml(facts, project) {
@@ -1927,7 +1962,7 @@ const SCRIPT = `(function () {
   }
 })();`;
 
-function renderHtml({ project, facts, unit, summary, scariest, generatedAt }) {
+function renderHtml({ project, facts, unit, summary, scariest, generatedAt, audit = null }) {
   const esc = escapeHtml;
   const name = project.name ?? "Shift";
   const title = `${name} morning report — ${facts.shiftId}`;
@@ -1970,7 +2005,8 @@ ${meta}${attention}${actions}${toc}
 ${body}
 <footer>
 ${footerLinksHtml(facts, project)}<p class="shortcuts">Shortcuts: <kbd>/</kbd> search · <kbd>p</kbd> pull requests · <kbd>f</kbd> present · <kbd>t</kbd> top</p>
-${fingerprint}<p>${FOOTER}</p>
+${fingerprint}${auditSealHtml(audit)}
+<p>${FOOTER}</p>
 <p>Generated ${esc(generatedAt)}</p>
 </footer>
 </main>
@@ -1990,14 +2026,14 @@ function nowMillis(now) {
   return Number.isFinite(parsed) ? parsed : Date.now();
 }
 
-export function buildReport({ project, ledger, events = [], prose = null, now = new Date(), logSha256 = "" }) {
+export function buildReport({ project, ledger, events = [], prose = null, now = new Date(), logSha256 = "", audit = null }) {
   const nowMs = nowMillis(now);
   const facts = buildFacts(ledger, events, nowMs);
   facts.logSha256 = typeof logSha256 === "string" ? logSha256 : "";
   const unit = project.unit === "target" ? "target" : "finding";
   const resolved = resolveProse(prose);
   const summary = resolved.text ?? fallbackSummary(facts, unit);
-  const ctx = { project, facts, unit, summary, scariest: resolved.scariest };
+  const ctx = { project, facts, unit, summary, scariest: resolved.scariest, audit };
   return {
     facts,
     markdown: renderMarkdown(ctx),

@@ -16,7 +16,10 @@
     "status": "node scripts/shift-control.js status",
     "pause": "node scripts/shift-control.js pause",
     "unpause": "node scripts/shift-control.js unpause",
-    "stop": "node scripts/shift-control.js stop"
+    "stop": "node scripts/shift-control.js stop",
+    "retry": "node scripts/retry.js",
+    "gc": "node scripts/gc.js",
+    "cost": "node scripts/cost.js"
   },
   "keywords": [],
   "author": "",

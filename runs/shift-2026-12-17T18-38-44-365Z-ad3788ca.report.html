@@ -276,6 +276,11 @@ a.pr-rule:hover { text-decoration: underline; text-underline-offset: 2px; }
 .bd-count { font-variant-numeric: tabular-nums; font-weight: 700; color: #3f3b34; }
 .fingerprint { font-size: 11.5px; color: #777164; overflow-wrap: anywhere; }
 .fingerprint code { font-size: 10.5px; }
+.audit-seal { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 2px 0 0; font-size: 12px; color: #555149; }
+.seal-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .01em; }
+.seal-ok { background: #e2f6ec; color: #0b5e3a; }
+.seal-fail { background: #ffe9e1; color: #8a2a10; }
+.audit-seal a { color: #1d4ed8; font-weight: 600; }
 html.presenting .toc, html.presenting .pr-tools, html.presenting .pr-proof summary, html.presenting .pr-bulk { display: none; }
 html.presenting .report-actions .chip:not(#present-toggle) { display: none; }
 html.presenting main { max-width: 1020px; padding-top: 48px; }
@@ -339,6 +344,10 @@ html[data-theme="dark"] .ok-dot { box-shadow: 0 0 0 3px rgba(22, 168, 102, .25);
 
 html[data-theme="dark"] .tl-legend { color: #bfb9ab; }
 html[data-theme="dark"] .bd-col h3, html[data-theme="dark"] .bd-count, html[data-theme="dark"] .bd-label, html[data-theme="dark"] .fingerprint, html[data-theme="dark"] .pr-group { color: #b9b3a5; }
+html[data-theme="dark"] .audit-seal { color: #b9b3a5; }
+html[data-theme="dark"] .seal-ok { background: #163d2b; color: #8ee0a6; }
+html[data-theme="dark"] .seal-fail { background: #43221b; color: #ffa898; }
+html[data-theme="dark"] .audit-seal a { color: #8ab4ff; }
 html[data-theme="dark"] .pr-bulk { background: #f3f0e9; color: #171513; }
 html[data-theme="dark"] .pr-bulk .chip { border-color: rgba(23, 21, 19, .3); color: #171513; }
 html[data-theme="dark"] .bd-bar { background: #2a2722; }
@@ -673,6 +682,7 @@ html[data-theme="dark"] .pr:has(.pr-check:checked) { border-color: #7aa6ff; }
 <p class="footer-links"><a href="https://github.com/Anurag-S1ngh/uptime-kuma" target="_blank" rel="noopener noreferrer">Anurag-S1ngh/uptime-kuma on GitHub</a> <a href="https://sonarcloud.io/project/overview?id=Anurag-S1ngh_uptime-kuma" target="_blank" rel="noopener noreferrer">SonarQube project</a> <a href="index.html">All shifts</a></p>
 <p class="shortcuts">Shortcuts: <kbd>/</kbd> search · <kbd>p</kbd> pull requests · <kbd>f</kbd> present · <kbd>t</kbd> top</p>
 <p class="fingerprint">Run log SHA-256: <code>b34043d20c79f0a77258432b74848cf96603a080924e06f33f8fb0e23ab95b87</code> — verify with <code>shasum -a 256 runs/shift-2026-12-17T18-38-44-365Z-ad3788ca.jsonl</code></p>
+<p class="audit-seal" id="audit-seal"><span class="seal-badge seal-ok">✓ Audited</span> · <span>PASS — 5 passed</span> · <span>2026-12-19 19:54 UTC</span> · <a href="shift-2026-12-17T18-38-44-365Z-ad3788ca.audit.json">attestation</a></p>
 <p>All numbers from the shift ledger; only the summary prose is model-written.</p>
 <p>Generated 2026-12-18T01:08:45.171Z</p>
 </footer>

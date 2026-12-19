@@ -85,6 +85,17 @@ function readLog(file) {
   };
 }
 
+function readAudit(base) {
+  const file = join(RUNS, `${base}.audit.json`);
+  if (!existsSync(file)) return null;
+  try {
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    return data && typeof data === "object" ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 function readShift(mdFile) {
   const md = readFileSync(join(RUNS, mdFile), "utf8");
   const lines = md.split("\n");
@@ -101,11 +112,23 @@ function readShift(mdFile) {
     window: log.startedAt && log.endedAt ? `${stamp(log.startedAt)} → ${stamp(log.endedAt)} UTC` : "",
     startedAt: log.startedAt,
     finished: log.finished,
-    stopped: log.stopped
+    stopped: log.stopped,
+    audit: readAudit(base),
+    auditFile: `${base}.audit.json`
   };
 }
 
 const badge = (text, tone) => `<span class="pill ${tone}">${escapeHtml(text)}</span>`;
+
+function auditPill(audit) {
+  if (!audit) return badge("not audited", "pill-stone");
+  if (audit.ok) {
+    const warned = Number(audit.warned) || 0;
+    if (warned > 0) return badge(`audited ✓ ${warned} warning${warned === 1 ? "" : "s"}`, "pill-mint");
+    return badge("audited ✓", "pill-green");
+  }
+  return badge("audit failed", "pill-coral");
+}
 
 function shiftPills(s) {
   const pills = [badge(`${s.fixed} of ${s.total} fixed`, "pill-green")];
@@ -132,13 +155,15 @@ function shiftCard(shift, latest, prev) {
   const early = shift.stopped && !shift.finished;
   const state = badge(early ? "stopped early" : "complete", early ? "pill-coral" : "pill-green");
   const latestHtml = latest ? badge("latest", "pill-ink") : "";
+  const auditBadge = auditPill(shift.audit);
+  const auditLink = shift.audit ? `<a href="${escapeHtml(shift.auditFile)}">Audit JSON</a>` : "";
   const delta = deltaText(shift, prev);
   const deltaHtml = delta ? `\n<p class="shift-delta">${escapeHtml(delta)}</p>` : "";
   return `<li class="shift">
-<div class="shift-head">${state}${latestHtml}<span class="shift-when">${escapeHtml(shift.window)}</span><span class="shift-dur">${escapeHtml(s.duration)}</span></div>
+<div class="shift-head">${state}${auditBadge}${latestHtml}<span class="shift-when">${escapeHtml(shift.window)}</span><span class="shift-dur">${escapeHtml(s.duration)}</span></div>
 <p class="shift-id">${escapeHtml(shift.shiftId)}</p>
 <div class="shift-pills">${shiftPills(s)}</div>${deltaHtml}
-<div class="shift-links"><a class="open" href="${escapeHtml(shift.htmlFile)}">Open report →</a><a href="${escapeHtml(shift.mdFile)}">Markdown</a></div>
+<div class="shift-links"><a class="open" href="${escapeHtml(shift.htmlFile)}">Open report →</a><a href="${escapeHtml(shift.mdFile)}">Markdown</a>${auditLink}</div>
 </li>`;
 }
 
