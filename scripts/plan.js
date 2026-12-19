@@ -14,14 +14,9 @@ const asJson = flags.has("--json");
 const shouldWrite = flags.has("--write");
 const config = loadConfig();
 
-try {
-  const plan = await buildPlan(config, { project: PROJECT.name, unit: PROJECT.unit });
-  if (shouldWrite) {
-    writePlanFile(config, plan);
-    if (!asJson) console.error("plan written to runs/plan.md");
-  }
-  console.log(asJson ? JSON.stringify(plan, null, 2) : renderPlan(plan));
-} catch (error) {
-  console.error(`plan failed: ${error?.message ?? error}`);
-  process.exitCode = 1;
+const plan = await buildPlan(config, { project: PROJECT.name, unit: PROJECT.unit });
+if (shouldWrite) {
+  writePlanFile(config, plan);
+  if (!asJson) console.error("plan written to runs/plan.md");
 }
+console.log(asJson ? JSON.stringify(plan, null, 2) : renderPlan(plan));
