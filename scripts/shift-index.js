@@ -168,7 +168,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .total b { font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Segoe UI", system-ui, sans-serif; font-size: 22px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .total span { font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
 .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
-.shift { background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 20px 22px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
+.shift { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 20px 22px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); transition: border-color .15s ease; }
+.shift:hover { border-color: #cfc9bc; }
 .shift-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .shift-when { font-size: 13px; font-weight: 600; color: #3f3b34; font-variant-numeric: tabular-nums; }
 .shift-dur { font-size: 12px; color: var(--muted); margin-left: auto; font-weight: 600; }
@@ -186,6 +187,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .shift-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 12.5px; }
 .shift-links a { color: #1d4ed8; text-decoration-thickness: 1px; text-underline-offset: 2px; font-weight: 600; }
 .shift-links a.open { display: inline-flex; align-items: center; padding: 7px 14px; border-radius: 999px; background: var(--ink); color: #fff; text-decoration: none; }
+.shift-links a.open::after { content: ""; position: absolute; inset: 0; border-radius: 24px; }
+.shift-links a:not(.open) { position: relative; z-index: 1; }
 .shift-links a:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; border-radius: 8px; }
 footer { margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
 @media (max-width: 600px) {
