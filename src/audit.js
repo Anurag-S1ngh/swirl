@@ -90,6 +90,15 @@ function loadLedger(stateDir, shiftId) {
   return ledger && ledger.shiftId === shiftId ? ledger : null;
 }
 
+function evidenceProof(entry) {
+  const evidence = entry?.evidence;
+  if (!evidence || typeof evidence !== "object") return null;
+  return {
+    diffStat: typeof evidence.diffStat === "string" ? evidence.diffStat : "",
+    filesChanged: Array.isArray(evidence.filesChanged) ? evidence.filesChanged : []
+  };
+}
+
 export function expectedPrsFrom(ledger, derived, prefix) {
   const out = [];
   if (ledger) {
@@ -97,7 +106,7 @@ export function expectedPrsFrom(ledger, derived, prefix) {
       const entry = ledger.findings?.[item.key] ?? {};
       if (entry.status !== PR_STATUS) continue;
       const url = entry.pr?.url ?? entry.result?.url ?? "";
-      if (url) out.push({ key: item.key, url: String(url).trim(), branch: `${prefix}/${item.key}` });
+      if (url) out.push({ key: item.key, url: String(url).trim(), branch: `${prefix}/${item.key}`, evidence: evidenceProof(entry) });
     }
     return out;
   }
@@ -221,6 +230,99 @@ export function checkReport({ runsDir, shiftId, logSha, expected, derived }) {
   return { id: "report", status: "ok", detail: `HTML fingerprint matches run log (${logSha.slice(0, 12)}…) · ${expected.length} PR card(s) & links match` };
 }
 
+export function diffStatNumbers(stat) {
+  const text = String(stat ?? "");
+  const files = /(\d+) files? changed/.exec(text);
+  if (!files) return null;
+  const add = /(\d+) insertions?\(\+\)/.exec(text);
+  const del = /(\d+) deletions?\(-\)/.exec(text);
+  return { files: Number(files[1]), additions: add ? Number(add[1]) : 0, deletions: del ? Number(del[1]) : 0 };
+}
+
+function compareGithubEvidence(pr, found, soft) {
+  const expected = diffStatNumbers(pr.evidence?.diffStat);
+  if (!expected || typeof found.changedFiles !== "number") return;
+  const drift = [];
+  if (found.changedFiles !== expected.files) drift.push(`files ${found.changedFiles} ≠ ${expected.files}`);
+  if (typeof found.additions === "number" && found.additions !== expected.additions) drift.push(`+${found.additions} ≠ +${expected.additions}`);
+  if (typeof found.deletions === "number" && found.deletions !== expected.deletions) drift.push(`-${found.deletions} ≠ -${expected.deletions}`);
+  if (drift.length) soft.push(`${pr.url}: GitHub diff (${drift.join(", ")}) differs from the ledger evidence — branch changed after the shift?`);
+}
+
+function proofRuns(tests) {
+  if (Array.isArray(tests.own)) return tests.own;
+  if (Array.isArray(tests.suite)) return tests.suite;
+  return null;
+}
+
+function checkTestsProof(item, entry, issues) {
+  const tests = entry.tests;
+  if (!tests) return;
+  const runs = proofRuns(tests);
+  if (runs) {
+    if (runs.length < 3) issues.push(`${item.key}: only ${runs.length} proof test run(s) recorded, expected 3`);
+    if (runs.some((run) => run?.passed !== true)) issues.push(`${item.key}: a proof test run did not pass`);
+  }
+  for (const group of ["related", "static"]) {
+    if (Array.isArray(tests[group]) && tests[group].some((run) => run?.passed === false)) issues.push(`${item.key}: a ${group} check failed in the ledger`);
+  }
+}
+
+function checkSonarProof(item, entry, issues) {
+  const sonar = entry.sonar;
+  if (!sonar) return;
+  if (sonar.findingGone !== true) issues.push(`${item.key}: ledger sonar verdict says the finding is not gone`);
+  if (sonar.gate !== "OK") issues.push(`${item.key}: ledger sonar quality gate is ${sonar.gate ?? "missing"}`);
+  if (Array.isArray(sonar.newIssues) && sonar.newIssues.length > 0) issues.push(`${item.key}: ledger sonar verdict records ${sonar.newIssues.length} new issue(s)`);
+}
+
+function checkEvidenceShape(item, evidence, issues) {
+  const files = Array.isArray(evidence.filesChanged) ? evidence.filesChanged.filter((file) => typeof file === "string" && file) : [];
+  if (!files.length) issues.push(`${item.key}: evidence lists no changed files`);
+  if (!files.includes(item.file)) issues.push(`${item.key}: evidence filesChanged does not include ${item.file}`);
+  const diff = typeof evidence.diff === "string" ? evidence.diff : "";
+  if (!diff.trim()) issues.push(`${item.key}: evidence has no diff`);
+  else if (!evidence.diffTruncated) {
+    for (const file of files) if (!diff.includes(file)) issues.push(`${item.key}: evidence diff does not mention ${file}`);
+  }
+  const expected = diffStatNumbers(evidence.diffStat);
+  if (!expected) issues.push(`${item.key}: evidence diffStat is missing or unparsable`);
+  else if (files.length && expected.files !== files.length) issues.push(`${item.key}: diffStat says ${expected.files} file(s), filesChanged lists ${files.length}`);
+  const cov = evidence.coverage;
+  if (cov != null) {
+    const bad = typeof cov !== "object" || !Number.isFinite(cov.linesPct) || cov.linesPct < 0 || cov.linesPct > 100 || !Number.isFinite(cov.linesHit) || !Number.isFinite(cov.linesFound) || cov.linesHit > cov.linesFound;
+    if (bad) issues.push(`${item.key}: evidence coverage is malformed`);
+  }
+}
+
+/** Deep proof check: every opened PR's ledger proof fields must be internally consistent. */
+export function checkEvidence({ ledger }) {
+  if (!ledger) return { id: "evidence", status: "skip", detail: "no local ledger for this shift (log-only audit)" };
+  const issues = [];
+  let verified = 0;
+  let withDiff = 0;
+  let legacy = 0;
+  for (const item of ledger.queue ?? []) {
+    const entry = ledger.findings?.[item.key] ?? {};
+    if (entry.status !== PR_STATUS) continue;
+    if (!entry.evidence && !entry.tests && !entry.sonar) {
+      legacy += 1;
+      continue;
+    }
+    verified += 1;
+    if (entry.evidence) {
+      withDiff += 1;
+      checkEvidenceShape(item, entry.evidence, issues);
+    }
+    checkTestsProof(item, entry, issues);
+    checkSonarProof(item, entry, issues);
+  }
+  if (verified === 0) return { id: "evidence", status: "skip", detail: legacy ? `legacy ledger: no per-PR proof fields on ${legacy} PR(s)` : "no opened PRs to verify" };
+  if (issues.length) return { id: "evidence", status: "fail", detail: `${issues.length} proof problem(s) in the ledger`, issues };
+  const legacyPart = legacy ? ` · ${legacy} legacy without proof` : "";
+  return { id: "evidence", status: "ok", detail: `${verified} PR proof(s) consistent · ${withDiff} with captured diff evidence${legacyPart}` };
+}
+
 export function checkGithub(prs, config, expected) {
   if (!expected.length) return { id: "github", status: "ok", detail: "no PRs expected for this shift" };
   const byUrl = new Map((Array.isArray(prs) ? prs : []).map((pr) => [normalizeUrl(pr.url), pr]));
@@ -237,6 +339,7 @@ export function checkGithub(prs, config, expected) {
       const draft = found.isDraft === true ? "draft" : "not draft";
       soft.push(`${pr.url}: now ${found.state} (${draft}) — changed by a human after the report`);
     }
+    compareGithubEvidence(pr, found, soft);
   }
   if (hard.length) return { id: "github", status: "fail", detail: `${hard.length} PR problem(s) on ${config.github.repo}`, issues: [...hard, ...soft] };
   if (soft.length) return { id: "github", status: "warn", detail: `${expected.length} PR(s) verified; ${soft.length} changed since the shift`, issues: soft };
@@ -277,7 +380,7 @@ export function checkSonar(evidence, config, expected, unreviewed) {
 async function fetchGithubPrs(config) {
   const { stdout } = await execFileAsync(
     "gh",
-    ["pr", "list", "--repo", config.github.repo, "--state", "all", "--json", "url,number,state,isDraft,headRefName,baseRefName", "--limit", "1000"],
+    ["pr", "list", "--repo", config.github.repo, "--state", "all", "--json", "url,number,state,isDraft,headRefName,baseRefName,changedFiles,additions,deletions", "--limit", "1000"],
     { maxBuffer: 16 * 1024 * 1024, timeout: 60_000 }
   );
   return JSON.parse(stdout || "[]");
@@ -360,6 +463,7 @@ export async function runAudit(config, { shiftId, offline = false, probes = {}, 
     checkLog(log, config),
     checkLedgerVsLog({ ledger, derived }),
     checkReport({ runsDir: config.runsDir, shiftId: shift, logSha, expected, derived }),
+    checkEvidence({ ledger }),
     await runGithubCheck(activeProbes.github, config, expected, offline),
     await runSonarCheck(activeProbes.sonar, config, expected, unreviewed, offline)
   ];

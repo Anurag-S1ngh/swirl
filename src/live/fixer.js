@@ -8,7 +8,7 @@ export const TEST_COMMAND = "TEST_BACKEND=1 node --import=tsx --import=./test/se
 const RESULT_LINE = `When you are done, end your answer with exactly one line (valid JSON, no code fence):
 SWIRL_RESULT: {"strategy": "<log-and-rethrow|log-and-continue|await|needs-human>", "testFile": "<path or null>", "summary": "<one sentence>", "testsPassed": <true|false>}`;
 
-export function fixerPrompt(finding) {
+export function fixerPrompt(finding, strategyOverride = null) {
   const testFile = testFileFor(finding.key);
   return `You are the Fixer on Swirl, an overnight crew that fixes swallowed errors flagged by SonarQube.
 You are in a git worktree of uptime-kuma (Node.js backend in server/). Fix exactly ONE finding:
@@ -26,7 +26,7 @@ Read the code around that line and decide what the swallowed error SHOULD do. Pi
   - "await": a promise was not awaited or its rejection was lost; handle it properly.
   - "needs-human": you cannot tell what the right behaviour is, or a safe fix would change behaviour
     callers depend on. Change nothing in that case.
-
+${strategyOverride ? `\nOperator override: use the "${strategyOverride}" strategy for this attempt.\n` : ""}
 Rules you must follow:
   - Change only ${finding.file} plus ONE new test file. No other source files, no config, no lockfiles,
     no SonarQube settings. Never skip, delete or weaken existing tests.
@@ -42,7 +42,8 @@ ${RESULT_LINE}`;
 }
 
 /** Sent into the same Tirion session when the Gatekeeper rejects an attempt. */
-export function retryPrompt(finding, feedback) {
+export function retryPrompt(finding, feedback, strategyOverride = null) {
+  const override = strategyOverride ? `\nOperator override: use the "${strategyOverride}" strategy.\n` : "";
   return `The Gatekeeper rejected your fix for ${finding.rule} at ${finding.file}:${finding.line}.
 Your previous attempt is still in the worktree (committed). Fix the problems below, keeping all the
 original rules (only ${finding.file} and ${testFileFor(finding.key)}, no suppressions, small diff).
@@ -52,13 +53,13 @@ Gatekeeper feedback:
 ${feedback}
 
 Re-run the test before you finish.
-${RESULT_LINE}`;
+${override}${RESULT_LINE}`;
 }
 
 /** Fixer: one Tirion run in the finding's worktree (a resumed session on retries). */
-export async function fixWithTirion(finding, { cwd, feedback, resume, previousSessionCostUsd, onEvent, onBackoff, timeoutSeconds }) {
+export async function fixWithTirion(finding, { cwd, feedback, resume, previousSessionCostUsd, onEvent, onBackoff, timeoutSeconds, strategyOverride = null }) {
   const retry = Boolean(feedback && resume);
-  const prompt = retry ? retryPrompt(finding, feedback) : withFeedback(fixerPrompt(finding), feedback);
+  const prompt = retry ? retryPrompt(finding, feedback, strategyOverride) : withFeedback(fixerPrompt(finding, strategyOverride), feedback);
   const run = await runTirionWithBackoff(
     { cwd, prompt, onEvent, timeoutSeconds, resume: retry ? resume : undefined },
     { onBackoff, previousSessionCostUsd: retry ? previousSessionCostUsd ?? 0 : 0 }

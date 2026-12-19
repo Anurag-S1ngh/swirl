@@ -75,6 +75,13 @@ export function loadConfig(overrides = {}) {
     /** Stay on duty this long: after the queue is done, patrol SonarQube for new findings. */
     dutyHours: num("SWIRL_DUTY_HOURS", 0),
     patrolMinutes: num("SWIRL_PATROL_MINUTES", 30),
+    /** Circuit breaker: auto-pause after this many consecutive failed/reverted items (0 disables). */
+    maxConsecutiveFailures: int("SWIRL_MAX_CONSECUTIVE_FAILURES", 3),
+    /** Auto-pause once spend reaches this percentage of the shift cap (0 disables). */
+    budgetAlertPercent: num("SWIRL_BUDGET_ALERT_PERCENT", 80),
+    /** Watchdog: flag a stall when no (non-watchdog) log event appears for this many minutes. */
+    watchdogStallMinutes: num("SWIRL_WATCHDOG_STALL_MIN", 45),
+    watchdogIntervalSeconds: num("SWIRL_WATCHDOG_INTERVAL_S", 30),
     /** Diff guard: cap on changed source lines per fix. */
     maxSourceDiffLines: int("SWIRL_MAX_SOURCE_LINES", 40),
     /** Optional Discord/Slack-compatible webhook for the morning report. */

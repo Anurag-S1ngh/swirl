@@ -11,6 +11,7 @@ node_modules/
 
 # Agent state (runs/ logs ARE committed)
 .state/
+.demo/
 
 # OS / editor
 .DS_Store

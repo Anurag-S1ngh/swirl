@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   applyAuditSeal,
   attestationFor,
+  checkEvidence,
   listShiftIds,
   readAttestation,
   renderAudit,
@@ -96,7 +97,7 @@ function setup(t, options = {}) {
 const checkOf = (report, id) => report.checks.find((check) => check.id === id);
 const latestShift = (dir) => listShiftIds(dir)[0] ?? null;
 
-test("a clean shift passes all five checks (log, ledger, report, GitHub, SonarQube)", async (t) => {
+test("a clean shift passes all six checks (log, ledger, report, evidence, GitHub, SonarQube)", async (t) => {
   const s = setup(t);
   const report = await runAudit(s.config, { probes: s.probes, project: "Demo" });
   assert.equal(report.ok, true);
@@ -104,9 +105,10 @@ test("a clean shift passes all five checks (log, ledger, report, GitHub, SonarQu
   assert.equal(report.passed, 5);
   assert.equal(report.failed, 0);
   assert.equal(report.warned, 0);
-  assert.equal(report.skipped, 0);
+  assert.equal(report.skipped, 1);
   assert.equal(report.expectedPrs, 2);
-  assert.deepEqual(report.checks.map((check) => check.id), ["log", "ledger", "report", "github", "sonar"]);
+  assert.deepEqual(report.checks.map((check) => check.id), ["log", "ledger", "report", "evidence", "github", "sonar"]);
+  assert.equal(checkOf(report, "evidence").status, "skip", "a legacy ledger without proof fields is skipped, not failed");
   assert.match(checkOf(report, "ledger").detail, /2 queued · counts match terminal events · \$1\.50 · finished/);
   assert.match(checkOf(report, "report").detail, /fingerprint matches run log/);
   assert.match(checkOf(report, "github").detail, new RegExp(`2 draft PR\\(s\\) open on acme/fork · head branches match ${s.prefix}/\\*`));
@@ -114,7 +116,7 @@ test("a clean shift passes all five checks (log, ledger, report, GitHub, SonarQu
   const text = renderAudit(report);
   assert.ok(text.startsWith(`Audit ${SHIFT} (Demo)\n`));
   assert.match(text, /✓ log\s+8 events · 0 malformed · no secrets/);
-  assert.match(text, /PASS — 5 passed$/);
+  assert.match(text, /PASS — 5 passed, 1 skipped$/);
 });
 
 test("ledger/log mismatches fail the audit: status, PR URL, restarts, counts, finish", async (t) => {
@@ -234,15 +236,16 @@ test("secrets or malformed JSONL in the log fail the log check", async (t) => {
   assert.ok(!issues.includes("sqp_abcdef1234567890"), "the secret must not be echoed in the report");
 });
 
-test("--offline skips GitHub and SonarQube and still verifies log, ledger and report", async (t) => {
+test("--offline skips GitHub and SonarQube and still verifies log, ledger, report and evidence", async (t) => {
   const s = setup(t);
   const report = await runAudit(s.config, { offline: true });
   assert.equal(report.ok, true);
   assert.equal(report.passed, 3);
-  assert.equal(report.skipped, 2);
+  assert.equal(report.skipped, 3);
+  assert.equal(checkOf(report, "evidence").status, "skip");
   assert.equal(checkOf(report, "github").status, "skip");
   assert.equal(checkOf(report, "sonar").status, "skip");
-  assert.match(renderAudit(report), /PASS — 3 passed, 2 skipped$/);
+  assert.match(renderAudit(report), /PASS — 3 passed, 3 skipped$/);
 });
 
 test("log-only audit works for archived shifts (no matching ledger) and trusts derived statuses", async (t) => {
@@ -257,6 +260,90 @@ test("log-only audit works for archived shifts (no matching ledger) and trusts d
   const other = setup(t, { ledgerOverride: { shiftId: "shift-other", queue: [], findings: {} } });
   const mismatched = await runAudit(other.config, { probes: other.probes });
   assert.equal(checkOf(mismatched, "ledger").status, "skip", "a ledger for a different shift is not used");
+});
+
+test("evidence check validates ledger proof fields and flags tampered or missing proofs", () => {
+  const clean = {
+    shiftId: "shift-proof",
+    queue: [{ key: "a", file: "src/a.js", line: 1 }],
+    findings: {
+      a: {
+        status: "pr_opened",
+        evidence: {
+          diff: "diff --git a/src/a.js b/src/a.js\n-old\n+new",
+          diffStat: "1 file changed, 1 insertion(+), 1 deletion(-)",
+          filesChanged: ["src/a.js"],
+          coverage: { linesPct: 90, linesHit: 9, linesFound: 10 }
+        }
+      }
+    }
+  };
+  let res = checkEvidence({ ledger: clean });
+  assert.equal(res.status, "ok");
+  assert.match(res.detail, /1 PR proof\(s\) consistent · 1 with captured diff evidence/);
+  assert.equal(checkEvidence({ ledger: null }).status, "skip");
+  const legacy = { queue: [{ key: "a", file: "src/a.js" }], findings: { a: { status: "pr_opened", pr: { url: "https://github.com/acme/fork/pull/1" } } } };
+  assert.equal(checkEvidence({ ledger: legacy }).status, "skip");
+
+  const bad = JSON.parse(JSON.stringify(clean));
+  bad.findings.a.evidence = { diff: "", diffStat: "2 files changed, 1 insertion(+)", filesChanged: ["src/other.js"], coverage: { linesPct: 150, linesHit: 12, linesFound: 10 } };
+  res = checkEvidence({ ledger: bad });
+  assert.equal(res.status, "fail");
+  const issues = res.issues.join("\n");
+  assert.match(issues, /evidence has no diff/);
+  assert.match(issues, /filesChanged does not include src\/a\.js/);
+  assert.match(issues, /diffStat says 2 file\(s\), filesChanged lists 1/);
+  assert.match(issues, /evidence coverage is malformed/);
+
+  const proof = JSON.parse(JSON.stringify(clean));
+  proof.findings.a.tests = { own: [{ passed: true }, { passed: true }], related: [{ file: "test/a.js", passed: false }] };
+  proof.findings.a.sonar = { findingGone: false, gate: "ERROR", newIssues: [{ rule: "x" }] };
+  res = checkEvidence({ ledger: proof });
+  assert.equal(res.status, "fail");
+  const proofIssues = res.issues.join("\n");
+  assert.match(proofIssues, /only 2 proof test run\(s\) recorded, expected 3/);
+  assert.match(proofIssues, /a related check failed in the ledger/);
+  assert.match(proofIssues, /finding is not gone/);
+  assert.match(proofIssues, /quality gate is ERROR/);
+  assert.match(proofIssues, /records 1 new issue\(s\)/);
+});
+
+test("GitHub check warns when the PR diff drifts from the ledger evidence", async (t) => {
+  const s = setup(t, {
+    mutate: ({ ledger }) => {
+      ledger.findings.a.evidence = {
+        diff: "diff --git a/src/a.js b/src/a.js\n-old\n+new",
+        diffStat: "1 file changed, 1 insertion(+), 1 deletion(-)",
+        filesChanged: ["src/a.js"]
+      };
+    }
+  });
+  const same = await runAudit(s.config, {
+    probes: {
+      ...s.probes,
+      github: async () => [
+        { url: s.urlA, isDraft: true, state: "OPEN", headRefName: `${s.prefix}/a`, changedFiles: 1, additions: 1, deletions: 1 },
+        { url: s.urlB, isDraft: true, state: "OPEN", headRefName: `${s.prefix}/b` }
+      ]
+    }
+  });
+  assert.equal(same.ok, true);
+  assert.equal(checkOf(same, "github").status, "ok");
+  assert.equal(checkOf(same, "evidence").status, "ok");
+  assert.equal(same.passed, 6);
+
+  const drifted = await runAudit(s.config, {
+    probes: {
+      ...s.probes,
+      github: async () => [
+        { url: s.urlA, isDraft: true, state: "OPEN", headRefName: `${s.prefix}/a`, changedFiles: 2, additions: 5, deletions: 2 },
+        { url: s.urlB, isDraft: true, state: "OPEN", headRefName: `${s.prefix}/b` }
+      ]
+    }
+  });
+  assert.equal(drifted.ok, true);
+  assert.equal(checkOf(drifted, "github").status, "warn");
+  assert.match(checkOf(drifted, "github").issues.join("\n"), /GitHub diff \(files 2 ≠ 1, \+5 ≠ \+1, -2 ≠ -1\) differs from the ledger evidence/);
 });
 
 test("latestShift picks the newest log and unknown shifts fail loudly", async (t) => {
@@ -284,7 +371,7 @@ test("audit seals: attestation JSON is written and the report footer is stamped 
   assert.equal(att.ok, true);
   assert.equal(att.logSha256, s.sha);
   assert.equal(att.passed, 5);
-  assert.equal(att.checks.length, 5);
+  assert.equal(att.checks.length, 6);
   assert.ok(Number.isFinite(Date.parse(att.auditedAt)));
   assert.deepEqual(readAttestation(s.runsDir, SHIFT), att);
   assert.equal(readAttestation(s.runsDir, "missing"), null);
@@ -339,8 +426,8 @@ test("--all audits every shift newest first, reports failures and renders a summ
   assert.equal(bundle.reports[1].shiftId, SHIFT);
   const text = renderAuditAll(bundle);
   assert.match(text, /^Demo audit — 2 shifts/);
-  assert.match(text, new RegExp(`PASS  ${newer} · 2 passed, 3 skipped`));
-  assert.match(text, new RegExp(`PASS  ${SHIFT} · 3 passed, 2 skipped`));
+  assert.match(text, new RegExp(`PASS  ${newer} · 2 passed, 4 skipped`));
+  assert.match(text, new RegExp(`PASS  ${SHIFT} · 3 passed, 3 skipped`));
   assert.match(text, /2 of 2 shifts passed$/);
 
   writeFileSync(join(s.runsDir, `${newer}.report.html`), `<footer>Run log SHA-256: <code>${sha}</code></footer>`);

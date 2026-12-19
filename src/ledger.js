@@ -24,6 +24,9 @@ export class Ledger {
       startedAt: new Date().toISOString(),
       restarts: 0,
       costUsd: 0,
+      consecutiveFailures: 0,
+      circuitTrips: 0,
+      budgetAlertedAt: null,
       ...meta,
       queue,
       findings: Object.fromEntries(queue.map((f) => [f.key, { status: "ranked" }]))
@@ -72,6 +75,14 @@ export class Ledger {
     const entry = this.entry(key);
     const { feedback, ...summary } = rejection;
     this.update(key, { rejections: [...(entry.rejections ?? []), { ...summary, at: new Date().toISOString() }], lastRejection: rejection, feedback });
+  }
+
+  /** Consecutive hard misses (failed/reverted) drive the circuit breaker; a PR resets the streak. */
+  noteOutcome(status) {
+    if (status === "pr_opened") this.data.consecutiveFailures = 0;
+    else if (status === "failed" || status === "reverted") this.data.consecutiveFailures = (Number(this.data.consecutiveFailures) || 0) + 1;
+    else return;
+    this.save();
   }
 
   /** New findings found while on patrol are appended to the queue. */

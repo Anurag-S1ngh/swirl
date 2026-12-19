@@ -6,6 +6,9 @@ import { writeJsonAtomic } from "./store.js";
 export const PAUSE_FILE = "PAUSE";
 export const STOP_FILE = "STOP";
 export const LOCK_FILE = "shift.pid";
+/** Per-key operator requests read by the running shift: retry a finished miss, or skip a pending item. */
+export const RETRY_FILE = "RETRY";
+export const SKIP_FILE = "SKIP";
 
 export const controlPath = (stateDir, name) => join(stateDir, name);
 
@@ -60,6 +63,53 @@ export function requestPause(stateDir, reason = "operator") {
 
 export const clearPause = (stateDir) => rmSync(controlPath(stateDir, PAUSE_FILE), { force: true });
 export const clearStop = (stateDir) => rmSync(controlPath(stateDir, STOP_FILE), { force: true });
+
+/** The human-readable reason stored after the timestamp in the PAUSE sentinel, or "". */
+export function pauseReason(stateDir) {
+  const file = controlPath(stateDir, PAUSE_FILE);
+  if (!existsSync(file)) return "";
+  try {
+    return readFileSync(file, "utf8").trim().replace(/^\S+\s*/, "");
+  } catch {
+    return "";
+  }
+}
+
+/** Keys queued in a control file (RETRY or SKIP), tolerant of a missing or malformed file. */
+export function readQueuedKeys(stateDir, name = RETRY_FILE) {
+  const file = controlPath(stateDir, name);
+  if (!existsSync(file)) return [];
+  try {
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    return Array.isArray(data) ? data.filter((key) => typeof key === "string" && key) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Add a key to RETRY/SKIP once (idempotent), so repeated dashboard clicks cannot duplicate work. */
+export function queueKey(stateDir, name, key) {
+  if (!key) return [];
+  const keys = readQueuedKeys(stateDir, name);
+  if (!keys.includes(key)) keys.push(key);
+  mkdirSync(stateDir, { recursive: true });
+  writeJsonAtomic(controlPath(stateDir, name), keys);
+  return keys;
+}
+
+/** Remove one key from RETRY/SKIP; deletes the file when empty. */
+export function dequeueKey(stateDir, name, key) {
+  const file = controlPath(stateDir, name);
+  const keys = readQueuedKeys(stateDir, name).filter((item) => item !== key);
+  if (!keys.length) rmSync(file, { force: true });
+  else writeJsonAtomic(file, keys);
+  return keys;
+}
+
+export const clearQueuedKeys = (stateDir) => {
+  rmSync(controlPath(stateDir, RETRY_FILE), { force: true });
+  rmSync(controlPath(stateDir, SKIP_FILE), { force: true });
+};
 
 export function requestStop(stateDir, reason = "operator") {
   mkdirSync(stateDir, { recursive: true });

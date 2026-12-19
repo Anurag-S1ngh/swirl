@@ -3,9 +3,9 @@
   "project": "Swirl",
   "shiftId": "shift-2026-12-17T18-38-44-365Z-ad3788ca",
   "logSha256": "b34043d20c79f0a77258432b74848cf96603a080924e06f33f8fb0e23ab95b87",
-  "auditedAt": "2026-12-19T19:54:15.238Z",
+  "auditedAt": "2026-12-19T21:42:42.099Z",
   "ok": true,
-  "passed": 5,
+  "passed": 6,
   "warned": 0,
   "failed": 0,
   "skipped": 0,
@@ -25,6 +25,11 @@
       "id": "report",
       "status": "ok",
       "detail": "HTML fingerprint matches run log (b34043d20c79…) · 31 PR card(s) & links match"
+    },
+    {
+      "id": "evidence",
+      "status": "ok",
+      "detail": "31 PR proof(s) consistent · 0 with captured diff evidence"
     },
     {
       "id": "github",

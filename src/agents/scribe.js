@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { buildReport } from "../report.js";
 import { parseResult, runTirion } from "../live/tirion.js";
 
-export const PROJECT = { name: "Swirl", tagline: "Overnight agents that stop your app failing silently.", targetRepo: "Anurag-S1ngh/uptime-kuma", unit: "finding" };
+export const PROJECT = { name: "Swirl", tagline: "Overnight agents that stop your app failing silently.", targetRepo: "Anurag-S1ngh/uptime-kuma", unit: "finding", strategies: ["log-and-rethrow", "log-and-continue", "await"] };
 
 export function readEvents(file) {
   if (!existsSync(file)) return [];

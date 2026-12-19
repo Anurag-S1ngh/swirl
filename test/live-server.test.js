@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -193,4 +193,55 @@ test("SSE sends an initial snapshot and pushes updates after a control action", 
   assert.equal(pushed.paused, true);
   controller.abort();
   await reader.cancel().catch(() => {});
+});
+
+test("control API queues skip/retry keys for a running shift and snapshots retryable items", { timeout: 30_000 }, async (t) => {
+  const s = startServer(t);
+  const port = await s.portReady;
+  const idle = await post(port, { action: "skip", key: "a" });
+  assert.equal(idle.status, 409);
+  assert.match(idle.data.error, /no shift is running/);
+
+  const worker = spawn("sleep", ["30"], { stdio: "ignore" });
+  t.after(() => {
+    if (worker.exitCode === null && worker.signalCode === null) worker.kill("SIGKILL");
+  });
+  writeFileSync(join(s.stateDir, "shift.pid"), JSON.stringify({ pid: worker.pid, shiftId: "shift-dash" }));
+  const snap = await (await fetch(`http://127.0.0.1:${port}/api/live`)).json();
+  assert.equal(snap.running, true);
+  assert.deepEqual(snap.retryable, []);
+
+  assert.equal((await post(port, { action: "skip", key: "bad key!" })).status, 400);
+  assert.equal((await post(port, { action: "skip", key: "missing" })).status, 404);
+  const skip = await post(port, { action: "skip", key: "a" });
+  assert.equal(skip.status, 200);
+  assert.equal(skip.data.ok, true);
+  assert.equal(skip.data.action, "skip");
+  assert.equal(skip.data.key, "a");
+  assert.equal(skip.data.queued, true);
+  assert.deepEqual(JSON.parse(readFileSync(join(s.stateDir, "SKIP"), "utf8")), ["a"]);
+  await post(port, { action: "skip", key: "a" });
+  assert.deepEqual(JSON.parse(readFileSync(join(s.stateDir, "SKIP"), "utf8")), ["a"], "queued keys are deduplicated");
+
+  const notYet = await post(port, { action: "retry", key: "b" });
+  assert.equal(notYet.status, 409);
+  assert.match(notYet.data.error, /only failed, skipped or reverted/);
+  const changed = JSON.parse(JSON.stringify(LEDGER));
+  changed.findings.b = { status: "failed", attempts: 1, reason: "rejected" };
+  writeFileSync(join(s.stateDir, "ledger.json"), JSON.stringify(changed));
+  const snap2 = await (await fetch(`http://127.0.0.1:${port}/api/live`)).json();
+  assert.equal(snap2.retryable.length, 1);
+  assert.equal(snap2.retryable[0].key, "b");
+  assert.equal(snap2.retryable[0].status, "failed");
+  const retry = await post(port, { action: "retry", key: "b" });
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.ok, true);
+  assert.equal(retry.data.action, "retry");
+  assert.deepEqual(JSON.parse(readFileSync(join(s.stateDir, "RETRY"), "utf8")), ["b"]);
+
+  const page = await (await fetch(`http://127.0.0.1:${port}/live`)).text();
+  assert.ok(page.includes('id="ops-card"'));
+  assert.ok(page.includes('id="btn-skip"'));
+  assert.ok(page.includes("Skip current"));
+  assert.ok(page.includes("data-retry-key"));
 });

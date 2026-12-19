@@ -6,6 +6,8 @@
  *   /api/events   -> text/event-stream of snapshots (initial, on change, and every second)
  *   /api/control  -> POST {"action":"pause"|"unpause"|"stop"} (localhost only; uses the same
  *                    PAUSE/STOP sentinels + SIGTERM as `npm run pause|unpause|stop`)
+ *                    plus {"action":"skip"|"retry","key":"<key>"} which write the running shift's
+ *                    SKIP/RETRY markers (applied before the next attempt; Retry resets the item)
  *   /report       -> redirect to the latest report in runs/ (once written)
  *   /runs/<f>     -> serves files from runs/
  * Run with: npm run live   (PORT=4317 by default; SHIFT_STATE_DIR / SHIFT_RUNS_DIR override paths)
@@ -14,15 +16,27 @@ import { createServer } from "node:http";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { activeLock, clearPause, isPaused, requestPause, requestStop, stopFileExists } from "../src/control.js";
+import {
+  RETRY_FILE,
+  SKIP_FILE,
+  activeLock,
+  clearPause,
+  isPaused,
+  queueKey,
+  requestPause,
+  requestStop,
+  stopFileExists
+} from "../src/control.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const STATE = resolve(ROOT, process.env.SHIFT_STATE_DIR || ".state");
 const RUNS = resolve(ROOT, process.env.SHIFT_RUNS_DIR || "runs");
 const PORT = Number(process.env.PORT || process.argv[2] || 4317);
 const DONE_STATUSES = new Set(["pr_opened", "fixed", "refactored", "skipped", "failed", "reverted"]);
+const RETRYABLE_STATUSES = new Set(["failed", "skipped", "reverted"]);
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
-const CONTROL_ACTIONS = new Set(["pause", "unpause", "stop"]);
+const CONTROL_ACTIONS = new Set(["pause", "unpause", "stop", "skip", "retry"]);
+const KEY_SHAPE = /^[A-Za-z0-9_-]+$/;
 const MAX_BODY_BYTES = 4096;
 
 function readJson(file) {
@@ -94,6 +108,18 @@ function buildSnapshot() {
   const cost = Number(ledger.costUsd) || 0;
   const budget = Number(ledger.budgets?.maxUsdPerShift) || 0;
   const lock = activeLock(STATE);
+  const retryable = queue
+    .map((item) => ({ item, fd: findings[item.key] ?? {} }))
+    .filter(({ fd }) => RETRYABLE_STATUSES.has(fd.status))
+    .slice(0, 50)
+    .map(({ item, fd }) => ({
+      key: item.key,
+      file: item.file ?? "",
+      line: item.line ?? null,
+      status: fd.status,
+      attempts: fd.attempts ?? 0,
+      reason: String(fd.reason ?? "").slice(0, 160)
+    }));
   return {
     ok: true,
     shiftId: ledger.shiftId ?? "",
@@ -111,6 +137,7 @@ function buildSnapshot() {
     budgetUsd: budget,
     restarts: ledger.restarts ?? 0,
     current,
+    retryable,
     events: log.events,
     logFile: log.file,
     updatedAt: new Date().toISOString()
@@ -163,6 +190,12 @@ h1 .accent { color: #f0552d; }
 #events li { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: baseline; font-size: 12.5px; color: #4a463e; }
 #events time { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: #fff; background: var(--ink); padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
 .links { margin: 22px 0 0; font-size: 13px; font-weight: 600; }
+#ops-card[hidden] { display: none; }
+.ops-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 6px; }
+.ops-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.ops-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px; color: #4a463e; overflow-wrap: anywhere; }
+.ops-list button { padding: 4px 11px; font-size: 11.5px; }
+.feedback { color: #8a2a10; font-weight: 600; }
 .links a { color: #1d4ed8; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 @media (max-width: 600px) { main { padding: 36px 16px 52px; } .card { padding: 18px 16px; border-radius: 20px; } }
 </style>
@@ -189,6 +222,15 @@ h1 .accent { color: #f0552d; }
 <div class="tile"><span>Cost</span><b id="t-cost">$0.00</b><small id="t-budget"></small></div>
 </div>
 <section class="card"><h2>Current step</h2><p id="current">Waiting for the first snapshot…</p></section>
+<section class="card" id="ops-card" hidden>
+<h2>Operator actions</h2>
+<div class="ops-row">
+<button type="button" class="btn" id="btn-skip">Skip current</button>
+<span class="hint" id="ops-hint">Skip takes effect before the next attempt; Retry re-queues a failed item in place. In-flight work finishes first.</span>
+</div>
+<span class="hint feedback" id="ops-error"></span>
+<ul class="ops-list" id="retry-list"></ul>
+</section>
 <section class="card"><h2>Latest events</h2><ul id="events"></ul></section>
 <p class="links"><a href="/report">Open latest report →</a></p>
 </main>
@@ -212,6 +254,10 @@ h1 .accent { color: #f0552d; }
   var controls = $("controls");
   var pauseBtn = $("btn-pause");
   var stopBtn = $("btn-stop");
+  var opsCard = $("ops-card");
+  var skipBtn = $("btn-skip");
+  var retryList = $("retry-list");
+  var opsError = $("ops-error");
   var current = null;
 
   function renderControls(d) {
@@ -225,9 +271,33 @@ h1 .accent { color: #f0552d; }
     stopBtn.textContent = d.stopRequested && !inactive ? "Stopping…" : "Stop shift";
   }
 
+  function renderOps(d, active) {
+    var cur = d.current;
+    var retryable = d.retryable || [];
+    opsCard.hidden = !(active && (cur || retryable.length));
+    skipBtn.disabled = !active || !cur;
+    skipBtn.textContent = "Skip current";
+    retryList.innerHTML = "";
+    retryable.forEach(function (item) {
+      var li = document.createElement("li");
+      var text = document.createElement("span");
+      text.textContent = (item.file || item.key) + (item.line ? ":" + item.line : "") + " · " + item.status + (item.reason ? " — " + item.reason : "");
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn";
+      button.textContent = "Retry";
+      button.setAttribute("data-retry-key", item.key);
+      button.disabled = !active;
+      li.appendChild(text);
+      li.appendChild(button);
+      retryList.appendChild(li);
+    });
+  }
+
   function render(d) {
     if (!d || !d.ok) {
       controls.hidden = true;
+      opsCard.hidden = true;
       $("status-line").textContent = d && d.error ? d.error : "Waiting for the first snapshot…";
       return;
     }
@@ -256,24 +326,40 @@ h1 .accent { color: #f0552d; }
     });
     list.innerHTML = rows.join("");
     renderControls(d);
+    renderOps(d, running);
   }
 
-  function setAction(action) {
+  function setAction(action, key) {
     pauseBtn.disabled = true;
     stopBtn.disabled = true;
+    var payload = { action: action };
+    if (key) payload.key = key;
     fetch("/api/control", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: action })
+      body: JSON.stringify(payload)
     })
       .then(function (r) { return r.json(); })
-      .then(function (data) { if (data && data.snapshot) render(data.snapshot); })
-      .catch(function () {})
-      .then(function () { if (current) renderControls(current); });
+      .then(function (data) {
+        if (data && data.snapshot) render(data.snapshot);
+        opsError.textContent = data && !data.ok ? data.error || "Action failed" : "";
+      })
+      .catch(function () { opsError.textContent = "Could not reach the dashboard server."; })
+      .then(function () {
+        if (!current) return;
+        renderControls(current);
+        renderOps(current, !current.finishedAt && !current.stoppedReason);
+      });
   }
 
   pauseBtn.addEventListener("click", function () { setAction(pauseBtn.getAttribute("data-next") || "pause"); });
   stopBtn.addEventListener("click", function () { setAction("stop"); });
+  skipBtn.addEventListener("click", function () { if (current && current.current) setAction("skip", current.current.key); });
+  retryList.addEventListener("click", function (event) {
+    var target = event.target;
+    var key = target && target.getAttribute ? target.getAttribute("data-retry-key") : null;
+    if (key) setAction("retry", key);
+  });
 
   function connect() {
     if (!window.EventSource) {
@@ -365,15 +451,38 @@ function readBody(req, maxBytes = MAX_BODY_BYTES) {
   });
 }
 
-function applyControl(action) {
+const controlReply = (status, body) => ({ status, body });
+
+function applyKeyControl(action, parsed) {
+  const key = typeof parsed?.key === "string" ? parsed.key.trim() : "";
+  if (!KEY_SHAPE.test(key)) return controlReply(400, { ok: false, error: "skip/retry needs a valid key" });
+  if (!activeLock(STATE)) return controlReply(409, { ok: false, error: "no shift is running — use `npm run retry` / `npm run cancel` from the CLI" });
+  const ledger = readJson(join(STATE, "ledger.json"));
+  const entry = ledger?.findings?.[key];
+  if (!entry || !(ledger?.queue ?? []).some((item) => item.key === key)) return controlReply(404, { ok: false, error: `unknown key ${key}` });
+  if (action === "skip") {
+    if (DONE_STATUSES.has(entry.status)) return controlReply(409, { ok: false, error: `${key} is already finished (${entry.status})` });
+    queueKey(STATE, SKIP_FILE, key);
+    return controlReply(200, { ok: true, action, key, queued: true, paused: isPaused(STATE) });
+  }
+  if (!RETRYABLE_STATUSES.has(entry.status)) {
+    const why = entry.status === "pr_opened" ? " (it already has a draft PR)" : "";
+    return controlReply(409, { ok: false, error: `${key} is ${entry.status ?? "unfinished"}; only failed, skipped or reverted entries can be retried${why}` });
+  }
+  queueKey(STATE, RETRY_FILE, key);
+  return controlReply(200, { ok: true, action, key, queued: true, paused: isPaused(STATE) });
+}
+
+function applyControl(action, parsed = {}) {
   if (action === "pause") {
     requestPause(STATE, "dashboard");
-    return { ok: true, action, paused: true };
+    return controlReply(200, { ok: true, action, paused: true });
   }
   if (action === "unpause") {
     clearPause(STATE);
-    return { ok: true, action, paused: false };
+    return controlReply(200, { ok: true, action, paused: false });
   }
+  if (action === "skip" || action === "retry") return applyKeyControl(action, parsed);
   requestStop(STATE, "dashboard");
   const lock = activeLock(STATE);
   let signalled = false;
@@ -385,7 +494,7 @@ function applyControl(action) {
       signalled = false;
     }
   }
-  return { ok: true, action: "stop", stopRequested: true, signalled, pid: lock?.pid ?? null };
+  return controlReply(200, { ok: true, action: "stop", stopRequested: true, signalled, pid: lock?.pid ?? null });
 }
 
 async function handleControl(req, res) {
@@ -405,10 +514,10 @@ async function handleControl(req, res) {
   }
   const action = typeof parsed?.action === "string" ? parsed.action.trim().toLowerCase() : "";
   if (!CONTROL_ACTIONS.has(action)) return jsonSend(res, 400, { ok: false, error: "unknown action" });
-  const outcome = applyControl(action);
+  const outcome = applyControl(action, parsed);
   const snapshot = buildSnapshot();
   for (const client of sseClients) sseSend(client, snapshot);
-  return jsonSend(res, 200, { ...outcome, snapshot });
+  return jsonSend(res, outcome.status, { ...outcome.body, snapshot });
 }
 
 /* ---------- server ---------- */

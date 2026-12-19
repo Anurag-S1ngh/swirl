@@ -1,24 +1,12 @@
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { activeLock } from "./control.js";
-import { auditSealHtml } from "./report.js";
-import { createRunLog } from "./runlog.js";
+import { readJson } from "./store.js";
+import { requeueForRetry, RETRYABLE } from "./requeue.js";
 import { runShift } from "./shift.js";
-import { readJson, writeJsonAtomic } from "./store.js";
 
-/** Statuses an operator may requeue for another try; pr_opened already has a draft PR. */
-export const RETRYABLE = new Set(["failed", "skipped", "reverted"]);
+export { requeueForRetry, RETRYABLE };
 
-/** Per-finding fields cleared when a retry starts a fresh cycle (rejections live on in retryHistory). */
-const CLEARED_FIELDS = [
-  "finishedAt", "reason", "result", "evidence", "tests", "sonar", "rejections", "lastRejection", "feedback",
-  "tirionSessionId", "tirionSessionCostUsd", "lastCommit", "lastStep", "lastError", "infraRetries", "strategy", "summary",
-  "pinnerSessionId", "pinnerSessionCostUsd", "lastPinCommit", "pinCases", "pinCasesClaimed", "branchesCovered", "pinsCommit",
-  "surgeonSessionId", "surgeonSessionCostUsd", "refactorCommits", "pr"
-];
-
-const VALUE_FLAGS = { "--attempts": "attempts", "--max-lines": "maxLines", "--budget": "budget", "--note": "note" };
-const HOUR = 3_600_000;
+const VALUE_FLAGS = { "--attempts": "attempts", "--max-lines": "maxLines", "--budget": "budget", "--note": "note", "--strategy": "strategy" };
+const FILTER_FLAGS = { "--failed": "failed", "--skipped": "skipped", "--reverted": "reverted" };
+const STRATEGY_SLUG = /^[a-z0-9][a-z0-9-]{1,39}$/;
 
 function positive(flag, raw) {
   const n = Number(raw);
@@ -26,131 +14,111 @@ function positive(flag, raw) {
   return n;
 }
 
-/** Parse `<key> [--attempts N] [--max-lines N] [--budget USD] [--note text]`. */
+function addKeys(parsed, raw) {
+  const keys = String(raw).split(",").map((key) => key.trim()).filter(Boolean);
+  for (const key of keys) if (!parsed.keys.includes(key)) parsed.keys.push(key);
+}
+
+function readValue(argv, index, flag) {
+  const value = argv[index + 1];
+  if (value === undefined || value.startsWith("--")) throw new Error(`${flag} needs a value`);
+  return value;
+}
+
+/**
+ * Parse retry selectors and overrides:
+ *   <key...> | --key <k1,k2> | --failed | --skipped | --reverted
+ *   [--attempts N] [--max-lines N] [--budget USD] [--strategy slug] [--note text]
+ */
 export function parseRetryArgs(argv) {
-  const parsed = { key: "", attempts: null, maxLines: null, budget: null, note: "" };
+  const parsed = { keys: [], attempts: null, maxLines: null, budget: null, note: "", strategy: "", failed: false, skipped: false, reverted: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (Object.hasOwn(VALUE_FLAGS, arg)) {
-      const value = argv[i + 1];
-      if (value === undefined || value.startsWith("--")) throw new Error(`${arg} needs a value`);
+    if (Object.hasOwn(FILTER_FLAGS, arg)) {
+      parsed[FILTER_FLAGS[arg]] = true;
+    } else if (arg === "--key") {
+      addKeys(parsed, readValue(argv, i, arg));
+      i += 1;
+    } else if (Object.hasOwn(VALUE_FLAGS, arg)) {
+      const raw = readValue(argv, i, arg);
       const field = VALUE_FLAGS[arg];
-      parsed[field] = field === "note" ? value : positive(arg, value);
+      if (field === "note" || field === "strategy") parsed[field] = raw;
+      else parsed[field] = positive(arg, raw);
       i += 1;
     } else if (arg.startsWith("--")) {
       throw new Error(`unknown flag ${arg}`);
-    } else if (!parsed.key) {
-      parsed.key = arg;
     } else {
-      throw new Error(`unexpected argument ${arg}`);
+      addKeys(parsed, arg);
     }
   }
-  if (!parsed.key) throw new Error("usage: npm run retry -- <key> [--attempts N] [--max-lines N] [--budget USD] [--note text]");
+  const hasFilter = parsed.failed || parsed.skipped || parsed.reverted;
+  if (!parsed.keys.length && !hasFilter) {
+    throw new Error("usage: npm run retry -- <key...> | --failed | --skipped | --reverted [--key k1,k2] [--attempts N] [--max-lines N] [--budget USD] [--strategy slug] [--note text]");
+  }
+  if (parsed.strategy && !STRATEGY_SLUG.test(parsed.strategy)) throw new Error(`--strategy must be a lowercase slug like "log-and-continue", got "${parsed.strategy}"`);
   return parsed;
 }
 
-/** Drop Omega checkpoints/journals left by the previous attempt cycle for this key. */
-function clearAttemptState(config, shiftId, key) {
-  const safe = key.replaceAll(/[^\w-]/g, "_");
-  for (const sub of ["checkpoints", "journal"]) {
-    const dir = join(config.stateDir, "shifts", shiftId, sub);
-    let files = [];
-    try {
-      files = readdirSync(dir);
-    } catch {
-      continue;
-    }
-    for (const name of files) {
-      if (name.startsWith(`${safe}.a`) && name.endsWith(".json")) rmSync(join(dir, name), { force: true });
-    }
+/** Keys selected by explicit arguments plus status filters, in queue order. */
+export function selectRetryKeys(ledger, args) {
+  const wanted = new Set([args.failed && "failed", args.skipped && "skipped", args.reverted && "reverted"].filter(Boolean));
+  const queue = Array.isArray(ledger.queue) ? ledger.queue : [];
+  const findings = ledger.findings ?? {};
+  const selected = new Set(args.keys ?? []);
+  for (const item of queue) {
+    if (wanted.has(findings[item.key]?.status)) selected.add(item.key);
   }
+  const order = queue.map((item) => item.key);
+  return [...selected].sort((a, b) => order.indexOf(a) - order.indexOf(b));
 }
 
-/** Appending finding.requeued changes the log: drop the old attestation and unseal the old report. */
-function invalidatePreviousAudit(config, shiftId) {
-  rmSync(join(config.runsDir, `${shiftId}.audit.json`), { force: true });
-  const htmlFile = join(config.runsDir, `${shiftId}.report.html`);
-  if (!existsSync(htmlFile)) return;
-  const html = readFileSync(htmlFile, "utf8");
-  const unsealed = html.replace(/<p class="audit-seal" id="audit-seal">[\s\S]*?<\/p>/, auditSealHtml(null));
-  if (unsealed !== html) writeFileSync(htmlFile, unsealed);
-}
-
-/** Put a finished failed/skipped/reverted key back in its shift's queue, keeping its past in retryHistory. */
-export function requeueForRetry(config, key, options = {}, { now = new Date() } = {}) {
-  const lock = activeLock(config.stateDir);
-  if (lock) throw new Error(`a shift is already running (pid ${lock.pid}); stop it before retrying`);
+/**
+ * Requeue every selected key with the requested caps, resume the shift once, and report each
+ * key's new outcome. A single key behaves exactly like the original one-key retry.
+ */
+export async function retryFindings(config, args, { project, unit, runShiftFn = runShift, allowedStrategies = [] } = {}) {
+  if (args.strategy && allowedStrategies?.length && !allowedStrategies.includes(args.strategy)) {
+    throw new Error(`--strategy must be one of: ${allowedStrategies.join(", ")}`);
+  }
   const ledger = readJson(config.ledgerFile);
   if (!ledger?.findings) throw new Error("no shift ledger in state; run a shift first");
-  const position = (ledger.queue ?? []).findIndex((item) => item.key === key) + 1;
-  if (!position) throw new Error(`unknown key ${key}: not in the current shift queue`);
-  const entry = ledger.findings[key] ?? {};
-  if (!RETRYABLE.has(entry.status)) {
-    const why = entry.status === "pr_opened" ? " (it already has a draft PR)" : "";
-    throw new Error(`${key} is ${entry.status ?? "unfinished"}; only failed, skipped or reverted entries can be retried${why}`);
-  }
-  const previous = {
-    status: entry.status,
-    reason: entry.reason ?? null,
-    attempts: entry.attempts ?? 0,
-    costUsd: entry.costUsd ?? 0,
-    rejections: Array.isArray(entry.rejections) ? entry.rejections : [],
-    finishedAt: entry.finishedAt ?? null,
-    at: now.toISOString(),
-    ...(options.note ? { note: options.note } : {})
-  };
-  const next = { ...entry };
-  for (const field of CLEARED_FIELDS) delete next[field];
-  next.retryHistory = [...(Array.isArray(entry.retryHistory) ? entry.retryHistory : []), previous];
-  next.retryCount = (Number(entry.retryCount) || 0) + 1;
-  next.requeuedAt = now.toISOString();
-  next.status = "ranked";
-  next.attempts = 1;
-  next.costUsd = 0;
-  ledger.findings[key] = next;
-  const reopened = Boolean(ledger.finishedAt);
-  ledger.finishedAt = null;
-  delete ledger.stoppedReason;
-  const hours = Number(config.maxHours) > 0 ? Number(config.maxHours) : 10;
-  ledger.deadline = new Date(now.getTime() + hours * HOUR).toISOString();
-  ledger.dutyUntil = now.toISOString();
-  writeJsonAtomic(config.ledgerFile, ledger);
-  clearAttemptState(config, ledger.shiftId, key);
-
-  const log = createRunLog(config.runsDir, ledger.shiftId, { echo: false, secrets: [config.sonar?.token] });
-  const prior = previous.reason ? `: ${String(previous.reason).slice(0, 120)}` : "";
-  const message = `requeued ${key} for retry (was ${previous.status}${prior})`;
-  log.log("finding.requeued", { agent: "operator", key, position, from: previous.status, attempt: previous.attempts, reason: previous.reason, note: options.note || undefined, message });
-  invalidatePreviousAudit(config, ledger.shiftId);
-  return { key, ledger, previous, position, reopenedShift: reopened };
-}
-
-/** Requeue one key and run the shift again with the requested overrides (fresh attempts/rejections). */
-export async function retryFinding(config, args, { project, unit, runShiftFn = runShift } = {}) {
-  const requeued = requeueForRetry(config, args.key, { note: args.note });
+  const keys = selectRetryKeys(ledger, args);
+  if (!keys.length) throw new Error("no matching entries to retry (only failed, skipped or reverted entries can be retried)");
+  const requeued = keys.map((key) => requeueForRetry(config, key, { note: args.note }));
+  const strategy = args.strategy || undefined;
   const runConfig = {
     ...config,
     maxAttempts: args.attempts ?? config.maxAttempts,
     maxSourceDiffLines: args.maxLines ?? config.maxSourceDiffLines,
     maxUsdPerFinding: args.budget ?? config.maxUsdPerFinding,
-    dutyHours: 0
+    dutyHours: 0,
+    ...(strategy ? { strategyOverride: strategy } : {})
   };
   await runShiftFn(runConfig);
-  const ledger = readJson(config.ledgerFile);
-  const entry = ledger?.findings?.[args.key] ?? {};
-  return {
-    key: args.key,
-    project: project ?? "Shift",
-    unit: unit ?? "finding",
-    previous: requeued.previous,
-    status: entry.status ?? "unknown",
-    attempts: entry.attempts ?? 0,
-    costUsd: Number(entry.costUsd) || 0,
-    reason: entry.reason ?? "",
-    strategy: entry.strategy ?? "",
-    prUrl: entry.pr?.url ?? entry.result?.url ?? "",
-    overrides: { attempts: runConfig.maxAttempts, maxLines: runConfig.maxSourceDiffLines, budget: runConfig.maxUsdPerFinding }
-  };
+  const after = readJson(config.ledgerFile);
+  const entries = after?.findings ?? {};
+  return keys.map((key, index) => {
+    const entry = entries[key] ?? {};
+    return {
+      key,
+      project: project ?? "Shift",
+      unit: unit ?? "finding",
+      previous: requeued[index].previous,
+      status: entry.status ?? "unknown",
+      attempts: entry.attempts ?? 0,
+      costUsd: Number(entry.costUsd) || 0,
+      reason: entry.reason ?? "",
+      strategy: entry.strategy ?? "",
+      prUrl: entry.pr?.url ?? entry.result?.url ?? "",
+      overrides: { attempts: runConfig.maxAttempts, maxLines: runConfig.maxSourceDiffLines, budget: runConfig.maxUsdPerFinding, strategy: strategy ?? "" }
+    };
+  });
+}
+
+/** Requeue one key and run the shift again with the requested overrides (fresh attempts/rejections). */
+export async function retryFinding(config, args, options = {}) {
+  const results = await retryFindings(config, args, options);
+  return results[0];
 }
 
 export function renderRetryResult(result) {
@@ -165,5 +133,21 @@ export function renderRetryResult(result) {
   ];
   if (result.reason) lines.push(`Reason: ${result.reason}`);
   if (result.prUrl) lines.push(`PR: ${result.prUrl}`);
+  return lines.join("\n");
+}
+
+export function renderRetryResults(results) {
+  if (results.length === 1) return renderRetryResult(results[0]);
+  const first = results[0];
+  const lines = [`${first.project} retry · ${results.length} ${first.unit}s`];
+  for (const result of results) {
+    const prevReason = result.previous.reason ? ` — ${String(result.previous.reason).slice(0, 100)}` : "";
+    const strategyPart = result.strategy ? ` · strategy ${result.strategy}` : "";
+    lines.push(`  ${result.key}: ${result.previous.status} → ${result.status} · ${result.attempts} attempt${result.attempts === 1 ? "" : "s"} · $${result.costUsd.toFixed(2)}${strategyPart}${prevReason}`);
+    if (result.reason) lines.push(`      reason: ${result.reason}`);
+  }
+  const caps = first.overrides;
+  const strategyCap = caps.strategy ? ` · strategy ${caps.strategy}` : "";
+  lines.push(`Caps for the retry: ${caps.attempts} attempts · ${caps.maxLines} changed source lines · $${caps.budget} per ${first.unit}${strategyCap}`);
   return lines.join("\n");
 }

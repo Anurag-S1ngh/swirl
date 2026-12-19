@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { runAudit } from "../src/audit.js";
 import { loadConfig } from "../src/config.js";
 import { clearLock, writeLock } from "../src/control.js";
+import { cancelFinding, parseCancelArgs } from "../src/cancel.js";
 import { parseRetryArgs, renderRetryResult, requeueForRetry } from "../src/retry.js";
 import { readJson, readJsonLines } from "../src/store.js";
 
@@ -65,20 +66,29 @@ function runNode(dirs, args, extraEnv = {}) {
   return new Promise((resolveExit) => child.once("exit", (code) => resolveExit({ code, stdout, stderr })));
 }
 
-test("parseRetryArgs reads the key and overrides, and rejects bad input", () => {
-  assert.deepEqual(parseRetryArgs(["k1"]), { key: "k1", attempts: null, maxLines: null, budget: null, note: "" });
+test("parseRetryArgs reads keys, selectors and overrides, and rejects bad input", () => {
+  const empty = { attempts: null, maxLines: null, budget: null, note: "", strategy: "", failed: false, skipped: false, reverted: false };
+  assert.deepEqual(parseRetryArgs(["k1"]), { ...empty, keys: ["k1"] });
   assert.deepEqual(parseRetryArgs(["--attempts", "5", "k1", "--max-lines", "800", "--budget", "4.5", "--note", "flaky run"]), {
-    key: "k1",
+    ...empty,
+    keys: ["k1"],
     attempts: 5,
     maxLines: 800,
     budget: 4.5,
     note: "flaky run"
   });
+  const batch = parseRetryArgs(["--failed", "--reverted", "--strategy", "log-and-continue", "--key", "a,b", "c"]);
+  assert.deepEqual(batch.keys, ["a", "b", "c"]);
+  assert.equal(batch.failed, true);
+  assert.equal(batch.reverted, true);
+  assert.equal(batch.skipped, false);
+  assert.equal(batch.strategy, "log-and-continue");
+  assert.deepEqual(parseRetryArgs(["k1", "k2", "k1"]).keys, ["k1", "k2"], "duplicate keys are dropped");
   assert.throws(() => parseRetryArgs([]), /usage/);
   assert.throws(() => parseRetryArgs(["k1", "--attempts", "0"]), /positive number/);
   assert.throws(() => parseRetryArgs(["k1", "--attempts"]), /needs a value/);
   assert.throws(() => parseRetryArgs(["k1", "--bogus"]), /unknown flag/);
-  assert.throws(() => parseRetryArgs(["a", "b"]), /unexpected argument/);
+  assert.throws(() => parseRetryArgs(["--strategy", "Bad Slug", "k1"]), /lowercase slug/);
 });
 
 test("requeueForRetry resets one terminal entry, keeps its history, logs the requeue and reopens the shift", (t) => {
@@ -251,4 +261,94 @@ test("renderRetryResult shows the previous outcome, new outcome, caps and PR lin
   assert.match(text, /Now: pr_opened · 1 attempt · \$0\.42 · strategy log-and-rethrow/);
   assert.match(text, /Caps for the retry: 2 attempts · 800 changed source lines · \$4 per finding/);
   assert.match(text, /PR: https:\/\/github\.com\/acme\/fork\/pull\/9/);
+});
+
+test("CLI retries every matching failed entry once with batch caps and a strategy override", { timeout: 60_000 }, async (t) => {
+  const dirs = setup(t);
+  const first = await runNode(dirs, ["src/shift.js"], { SWIRL_STUB_REJECT: `${B}:9,${C}:9`, SWIRL_MAX_ATTEMPTS: "1" });
+  assert.equal(first.code, 0, first.stderr + first.stdout);
+  const before = readJson(dirs.ledgerFile);
+  assert.equal(before.findings[A].status, "pr_opened");
+  assert.ok(["failed", "reverted"].includes(before.findings[B].status));
+  assert.ok(["failed", "reverted"].includes(before.findings[C].status));
+  const priorStatus = before.findings[B].status;
+
+  const retry = await runNode(dirs, ["scripts/retry.js", "--failed", "--reverted", "--attempts", "2", "--max-lines", "77", "--strategy", "log-and-continue", "--note", "batch"]);
+  assert.equal(retry.code, 0, retry.stderr + retry.stdout);
+  assert.match(retry.stdout, new RegExp("retry · 2 (findings|targets)"));
+  assert.match(retry.stdout, new RegExp(`${B}: ${priorStatus} → pr_opened`));
+  assert.match(retry.stdout, new RegExp(`${C}: ${priorStatus} → pr_opened`));
+  assert.match(retry.stdout, /strategy log-and-continue/);
+  assert.match(retry.stdout, /Caps for the retry: 2 attempts · 77 changed source lines · \$[23] per (finding|target) · strategy log-and-continue/);
+
+  const after = readJson(dirs.ledgerFile);
+  for (const key of [B, C]) {
+    assert.equal(after.findings[key].status, "pr_opened");
+    assert.equal(after.findings[key].retryCount, 1);
+    assert.equal(after.findings[key].retryHistory.length, 1);
+    assert.equal(after.findings[key].retryHistory[0].status, priorStatus);
+    assert.equal(after.findings[key].retryHistory[0].note, "batch");
+    assert.equal(after.findings[key].strategy, "log-and-continue");
+  }
+  assert.equal(after.restarts, 1, "all requeued keys are resumed in one shift restart");
+  const requeued = readJsonLines(join(dirs.runsDir, `${after.shiftId}.jsonl`)).filter((event) => event.event === "finding.requeued");
+  assert.deepEqual(requeued.map((event) => event.key), [B, C]);
+  assert.ok(requeued.every((event) => event.agent === "operator" && event.note === "batch"));
+
+  const again = await runNode(dirs, ["scripts/retry.js", "--failed"]);
+  assert.notEqual(again.code, 0);
+  assert.match(again.stderr + again.stdout, /no matching entries to retry/);
+});
+
+test("cancel parks unfinished keys as operator-skipped without touching finished ones", { timeout: 30_000 }, async (t) => {
+  const dirs = setup(t);
+  const ledger = {
+    shiftId: "shift-cancel-test",
+    startedAt: NOW.toISOString(),
+    mode: "stub",
+    costUsd: 0,
+    restarts: 0,
+    queue: THREE.map((f) => ({ key: f.key, file: f.file, line: f.line })),
+    findings: {
+      [A]: { status: "pr_opened", attempts: 1, pr: { url: "https://github.com/acme/fork/pull/1" } },
+      [B]: { status: "ranked" },
+      [C]: { status: "fixing", attempts: 1, lastStep: "fix" }
+    }
+  };
+  writeFileSync(dirs.ledgerFile, JSON.stringify(ledger));
+  writeFileSync(join(dirs.runsDir, `${ledger.shiftId}.jsonl`), `${JSON.stringify({ ts: NOW.toISOString(), event: "shift.started", total: 3 })}\n`);
+  writeFileSync(join(dirs.runsDir, `${ledger.shiftId}.audit.json`), JSON.stringify({ ok: true }));
+
+  const result = await runNode(dirs, ["scripts/cancel.js", B, "--reason", "not needed tonight"]);
+  assert.equal(result.code, 0, result.stderr + result.stdout);
+  assert.match(result.stdout, new RegExp("cancel · 1 key"));
+  assert.match(result.stdout, new RegExp(`${B}: was ranked → skipped — not needed tonight`));
+  const after = readJson(dirs.ledgerFile);
+  assert.equal(after.findings[B].status, "skipped");
+  assert.equal(after.findings[B].cancelled, true);
+  assert.equal(after.findings[B].reason, "not needed tonight");
+  assert.equal(after.findings[C].status, "fixing", "other keys are untouched");
+  assert.equal(existsSync(join(dirs.runsDir, `${ledger.shiftId}.audit.json`)), false, "old attestation is invalidated");
+  const events = readJsonLines(join(dirs.runsDir, `${ledger.shiftId}.jsonl`));
+  const skipEvent = events.find((event) => event.event === "finding.skipped");
+  assert.equal(skipEvent.agent, "operator");
+  assert.equal(skipEvent.key, B);
+  assert.equal(skipEvent.cancelled, true);
+  assert.equal(skipEvent.reason, "not needed tonight");
+
+  const again = await runNode(dirs, ["scripts/cancel.js", B]);
+  assert.notEqual(again.code, 0);
+  assert.match(again.stderr + again.stdout, /already skipped/);
+  const opened = await runNode(dirs, ["scripts/cancel.js", A]);
+  assert.notEqual(opened.code, 0);
+  assert.match(opened.stderr + opened.stdout, /already pr_opened/);
+  assert.throws(() => cancelFinding(dirs.config, "missing"), /unknown key/);
+  writeLock(dirs.stateDir, { shiftId: ledger.shiftId });
+  assert.throws(() => cancelFinding(dirs.config, C), /already running/);
+  clearLock(dirs.stateDir);
+
+  assert.deepEqual(parseCancelArgs(["a,b", "a", "--reason", "x"]), { keys: ["a", "b"], reason: "x" });
+  assert.throws(() => parseCancelArgs([]), /usage/);
+  assert.throws(() => parseCancelArgs(["a", "--reason"]), /needs a value/);
+  assert.throws(() => parseCancelArgs(["a", "--bogus"]), /unknown flag/);
 });

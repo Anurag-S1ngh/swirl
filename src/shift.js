@@ -4,10 +4,27 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { scout } from "./agents/scout.js";
-import { syncLogFingerprint, writeMorningReport } from "./agents/scribe.js";
+import { PROJECT, syncLogFingerprint, writeMorningReport } from "./agents/scribe.js";
 import { loadConfig } from "./config.js";
-import { clearLock, clearStop, isPaused, pidAlive, readLock, stopFileExists, writeLock } from "./control.js";
+import {
+  RETRY_FILE,
+  SKIP_FILE,
+  clearLock,
+  clearQueuedKeys,
+  clearStop,
+  dequeueKey,
+  isPaused,
+  pauseReason,
+  pidAlive,
+  readLock,
+  readQueuedKeys,
+  requestPause,
+  stopFileExists,
+  writeLock
+} from "./control.js";
 import { FINAL_STATUSES, Ledger } from "./ledger.js";
+import { notifyLifecycle } from "./notify.js";
+import { clearAttemptState, invalidatePreviousAudit, resetEntryForRetry } from "./requeue.js";
 import { createRunLog } from "./runlog.js";
 import { openPrBranches } from "./live/github.js";
 import { readJson } from "./store.js";
@@ -17,6 +34,7 @@ const HOUR = 3_600_000;
 const RETRY = "retry";
 const DONE = "done";
 const STOPPED = "stopped";
+const WORK = "work";
 
 /**
  * One night shift. Scout ranks the findings; each finding goes through Omega workflows (Fixer →
@@ -74,6 +92,91 @@ class Shift {
     return isPaused(this.config.stateDir);
   }
 
+  /** Best-effort lifecycle webhook ping; a broken webhook never stops the shift. */
+  async notify(event, message) {
+    if (!this.config.webhookUrl) return "no webhook configured";
+    const result = await notifyLifecycle(this.config.webhookUrl, PROJECT.name, event, message);
+    if (result.startsWith("failed")) this.log("webhook.failed", { agent: "shift", event, reason: result.slice(0, 200) });
+    return result;
+  }
+
+  /** Apply dashboard RETRY requests to the live ledger with the same reset as `npm run retry`. */
+  processRetryRequests() {
+    let processed = 0;
+    for (const key of readQueuedKeys(this.config.stateDir, RETRY_FILE)) {
+      dequeueKey(this.config.stateDir, RETRY_FILE, key);
+      let result = null;
+      try {
+        result = resetEntryForRetry(this.ledger.data, key, { note: "dashboard" }, { now: new Date(), maxHours: this.config.maxHours });
+      } catch {
+        continue; // raced with the shift finishing this key: drop the stale request
+      }
+      clearAttemptState(this.config, this.ledger.shiftId, key);
+      this.ledger.save();
+      const prior = result.previous.reason ? `: ${String(result.previous.reason).slice(0, 120)}` : "";
+      const message = `requeued ${key} for retry (was ${result.previous.status}${prior})`;
+      this.log("finding.requeued", {
+        agent: "operator",
+        key,
+        position: result.position,
+        from: result.previous.status,
+        attempt: result.previous.attempts,
+        reason: result.previous.reason,
+        note: "dashboard",
+        message
+      });
+      invalidatePreviousAudit(this.config, this.ledger.shiftId);
+      processed += 1;
+    }
+    return processed;
+  }
+
+  /** Consume a dashboard SKIP request; an in-flight attempt still finishes first. */
+  takeSkipRequest(key) {
+    if (!readQueuedKeys(this.config.stateDir, SKIP_FILE).includes(key)) return false;
+    dequeueKey(this.config.stateDir, SKIP_FILE, key);
+    return true;
+  }
+
+  /** Circuit breaker: auto-pause before new work after repeated misses or at the budget alert line. */
+  async checkCircuit() {
+    if (this.pauseRequested() || this.stopRequested() || this.stopReason()) return false;
+    if (await this.tripFailureBreaker()) return true;
+    return this.tripBudgetAlert();
+  }
+
+  async tripFailureBreaker() {
+    const { ledger, config } = this;
+    const streak = Number(ledger.data.consecutiveFailures) || 0;
+    const maxFailures = Number(config.maxConsecutiveFailures) || 0;
+    if (maxFailures <= 0 || streak < maxFailures) return false;
+    ledger.data.consecutiveFailures = 0;
+    ledger.data.circuitTrips = (Number(ledger.data.circuitTrips) || 0) + 1;
+    ledger.save();
+    const reason = `circuit breaker: ${streak} consecutive failed ${PROJECT.unit}s — inspect, then \`npm run unpause\` to continue`;
+    requestPause(config.stateDir, reason);
+    this.log("circuit.open", { agent: "shift", kind: "failures", streak, trips: ledger.data.circuitTrips, reason, message: reason });
+    await this.notify("alert", reason);
+    return true;
+  }
+
+  async tripBudgetAlert() {
+    const { ledger, config } = this;
+    const budgetCap = Number(config.maxUsdPerShift) || 0;
+    const pct = Number(config.budgetAlertPercent) || 0;
+    const cost = Number(ledger.data.costUsd) || 0;
+    if (pct <= 0 || budgetCap <= 0 || ledger.data.budgetAlertedAt || cost < (budgetCap * pct) / 100 || cost >= budgetCap) return false;
+    ledger.data.budgetAlertedAt = new Date().toISOString();
+    ledger.data.circuitTrips = (Number(ledger.data.circuitTrips) || 0) + 1;
+    ledger.save();
+    const usedPct = Math.round((cost / budgetCap) * 100);
+    const reason = `budget alert: $${cost.toFixed(2)} of $${budgetCap.toFixed(2)} cap (${usedPct}%) — \`npm run unpause\` to continue or \`npm run stop\``;
+    requestPause(config.stateDir, reason);
+    this.log("budget.alert", { agent: "shift", costUsd: cost, budgetUsd: budgetCap, percent: usedPct, thresholdPercent: pct, reason, message: reason });
+    await this.notify("alert", reason);
+    return true;
+  }
+
   /** Where the shift is (or would resume), for pause/unpause log lines. */
   where(finding) {
     if (!finding) return "on patrol";
@@ -86,14 +189,21 @@ class Shift {
   async waitWhilePaused(finding) {
     if (!this.pauseRequested() || this.stopRequested()) return;
     const where = this.where(finding);
+    const why = pauseReason(this.config.stateDir);
+    const message = `Paused at ${where}${why ? ` — ${why}` : ""}`;
     const base = { agent: "shift", key: finding?.key, position: finding ? this.position(finding) : undefined };
-    this.log("shift.paused", { ...base, message: `Paused at ${where}` });
+    this.log("shift.paused", { ...base, reason: why || undefined, message });
+    await this.notify("paused", message);
     while (this.pauseRequested() && !this.stopRequested()) await sleep(250);
-    if (!this.stopRequested()) this.log("shift.unpaused", { ...base, message: `Unpaused at ${where}` });
+    if (!this.stopRequested()) {
+      const resumed = `Unpaused at ${where}`;
+      this.log("shift.unpaused", { ...base, message: resumed });
+      await this.notify("resumed", resumed);
+    }
   }
 
-  /** Interruptible wait: returns STOPPED promptly on a stop request, holds through a pause. */
-  async resting(ms) {
+  /** Interruptible wait: STOPPED on a stop request, holds through a pause, WORK when wake() asks. */
+  async resting(ms, wake = null) {
     const end = Date.now() + ms;
     while (Date.now() < end) {
       if (this.stopRequested()) return STOPPED;
@@ -101,6 +211,7 @@ class Shift {
         await this.waitWhilePaused(null);
         continue;
       }
+      if (wake?.()) return WORK;
       await sleep(Math.min(250, end - Date.now()));
     }
     return DONE;
@@ -159,6 +270,7 @@ class Shift {
 
   async start() {
     const { config } = this;
+    clearQueuedKeys(config.stateDir);
     const { queue, existing } = await this.withoutOpenPrs(await this.source());
     const now = Date.now();
     this.ledger.start(queue, {
@@ -174,6 +286,7 @@ class Shift {
     if (existing.length) this.log("queue.skipped_open_prs", { agent: "shift", count: existing.length, prs: existing, message: `${existing.length} already have an open draft PR awaiting review` });
     this.log("shift.started", { agent: "shift", mode: config.mode, total: queue.length, dutyUntil: this.ledger.data.dutyUntil, message: `${queue.length} findings queued` });
     this.log("scout.ranked", { agent: "scout", top: queue.slice(0, 5).map((f) => ({ key: f.key, file: f.file, score: f.score, reasons: f.reasons })) });
+    await this.notify("started", `${queue.length} findings queued · budget $${config.maxUsdPerShift} · deadline ${this.ledger.data.deadline}`);
   }
 
   /** Why no new work may start (a budget or the time limit), or null. */
@@ -186,6 +299,7 @@ class Shift {
 
   finish(key, status, extra, event, data = {}) {
     this.ledger.update(key, { status, finishedAt: new Date().toISOString(), ...extra });
+    this.ledger.noteOutcome(status);
     this.log(event, { key, ...data, ...extra });
     return DONE;
   }
@@ -257,8 +371,13 @@ class Shift {
   async workFinding(finding) {
     const key = finding.key;
     for (;;) {
+      await this.checkCircuit();
       await this.waitWhilePaused(finding);
       if (this.stopRequested()) return STOPPED;
+      if (this.takeSkipRequest(key)) {
+        const reason = "skipped by operator";
+        return this.finish(key, "skipped", { reason }, "finding.skipped", { agent: "operator", position: this.position(finding), reason });
+      }
       const attempt = this.ledger.entry(key).attempts ?? 1;
       const output = await this.runAttempt(finding, attempt);
       if (output.status === "succeeded") {
@@ -273,17 +392,21 @@ class Shift {
   }
 
   async workQueue() {
-    for (const finding of this.ledger.pending()) {
+    for (;;) {
+      this.processRetryRequests();
+      const finding = this.ledger.pending()[0];
+      if (!finding) return;
+      await this.checkCircuit();
       await this.waitWhilePaused(finding);
       if (this.stopRequested()) return;
       const stop = this.stopReason();
       if (stop) {
         this.ledger.data.stoppedReason = stop;
         this.finish(finding.key, "skipped", { reason: stop }, "finding.skipped", { agent: "shift" });
-      } else {
-        const outcome = await this.workFinding(finding);
-        if (outcome === STOPPED) return;
+        continue;
       }
+      const outcome = await this.workFinding(finding);
+      if (outcome === STOPPED) return;
     }
   }
 
@@ -291,11 +414,19 @@ class Shift {
   async patrol() {
     const until = () => Date.parse(this.ledger.data.dutyUntil);
     while (Date.now() < until() && !this.stopReason() && !this.stopRequested()) {
+      this.processRetryRequests();
+      if (this.ledger.pending().length) {
+        await this.workQueue();
+        continue;
+      }
+      await this.checkCircuit();
       await this.waitWhilePaused(null);
       if (this.stopRequested()) return;
       const wait = Math.max(0, Math.min(this.config.patrolMinutes * 60_000, until() - Date.now()));
       this.log("patrol.waiting", { agent: "scout", minutes: Math.round(wait / 60_000), message: `on patrol, next check in ${Math.round(wait / 60_000)} min` });
-      if ((await this.resting(wait)) === STOPPED) return;
+      const outcome = await this.resting(wait, () => readQueuedKeys(this.config.stateDir, RETRY_FILE).length > 0);
+      if (outcome === STOPPED) return;
+      if (outcome === WORK) continue;
       await this.patrolOnce();
     }
   }
@@ -340,7 +471,10 @@ class Shift {
     const { ledger, log } = this;
     const counts = this.counts();
     log("shift.finished", { agent: "shift", counts, costUsd: ledger.data.costUsd, restarts: ledger.data.restarts, message: JSON.stringify(counts) });
+    const summary = Object.entries(counts).map(([status, count]) => `${count} ${status}`).join(", ") || "no items";
+    await this.notify("finished", `${ledger.shiftId} · ${summary} · $${(Number(ledger.data.costUsd) || 0).toFixed(2)} · report: ${ledger.shiftId}.report.html`);
     await this.writeReport();
+    clearQueuedKeys(this.config.stateDir);
     // Marked finished only after the report: a crash while writing it resumes straight into the report.
     ledger.finish();
     return { ledger: ledger.data, counts, allFinal: ledger.queue.every((f) => FINAL_STATUSES.has(ledger.status(f.key))) };
@@ -354,6 +488,7 @@ class Shift {
     ledger.save();
     const done = ledger.queue.length - ledger.pending().length;
     log("shift.stopped", { agent: "shift", reason, done, total: ledger.queue.length, pending: ledger.pending().length, message: reason });
+    await this.notify("stopped", `${reason} · ${done}/${ledger.queue.length} done`);
     await this.writeReport();
     return { ledger: ledger.data, counts: this.counts(), stopped: true, allFinal: false };
   }

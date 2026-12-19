@@ -66,8 +66,10 @@ export function createTools(config, findingsByKey, ctx) {
       const f = finding(key);
       const attempt = Number(rawAttempt ?? 1);
       if (config.mode !== "live") {
+        const strategy = config.strategyOverride || "log-and-rethrow";
         await stubWork("fixer", "fix_finding", key, attempt > 1 ? { attempt } : {});
-        return { key, attempt, branch: `swirl/${key}`, strategy: "log-and-rethrow", filesChanged: [f.file], testFile: testFileFor(key) };
+        ctx.patch(key, { strategy, summary: `stub ${strategy} fix` });
+        return { key, attempt, branch: `swirl/${key}`, strategy, filesChanged: [f.file], testFile: testFileFor(key) };
       }
       const entry = ctx.entry(key);
       effect("fixer", "fix_finding", key, { phase: "start", attempt });
@@ -79,13 +81,14 @@ export function createTools(config, findingsByKey, ctx) {
         feedback: retry ? entry.feedback : null,
         resume: entry.tirionSessionId,
         previousSessionCostUsd: entry.tirionSessionCostUsd,
+        strategyOverride: config.strategyOverride || null,
         onBackoff: (info) => ctx.log("tirion.backoff", { agent: "fixer", key, ...info })
       });
       ctx.addCost(key, run.costUsd ?? 0);
       ctx.patch(key, {
         tirionSessionId: run.sessionId ?? entry.tirionSessionId,
         tirionSessionCostUsd: run.sessionCostUsd ?? entry.tirionSessionCostUsd,
-        strategy: run.result?.strategy ?? null,
+        strategy: config.strategyOverride || run.result?.strategy || null,
         summary: run.result?.summary ?? null
       });
       effect("fixer", "fix_finding", key, { phase: "end", attempt, strategy: run.result?.strategy, costUsd: run.costUsd, sessionId: run.sessionId });

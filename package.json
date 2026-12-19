@@ -19,7 +19,13 @@
     "stop": "node scripts/shift-control.js stop",
     "retry": "node scripts/retry.js",
     "gc": "node scripts/gc.js",
-    "cost": "node scripts/cost.js"
+    "cost": "node scripts/cost.js",
+    "demo": "node scripts/demo.js",
+    "demo:crash": "node scripts/demo.js --crash",
+    "report": "node scripts/report.js",
+    "packet": "node scripts/packet.js",
+    "cancel": "node scripts/cancel.js",
+    "watchdog": "node scripts/watchdog.js"
   },
   "keywords": [],
   "author": "",
