@@ -215,14 +215,14 @@ h1 .accent { color: #f0552d; }
   var current = null;
 
   function renderControls(d) {
-    var finished = Boolean(d.finishedAt);
+    var inactive = Boolean(d.finishedAt || d.stoppedReason);
     var paused = Boolean(d.paused);
     controls.hidden = false;
     pauseBtn.textContent = paused ? "Unpause" : "Pause";
     pauseBtn.setAttribute("data-next", paused ? "unpause" : "pause");
-    pauseBtn.disabled = finished;
-    stopBtn.disabled = finished || Boolean(d.stopRequested);
-    stopBtn.textContent = d.stopRequested ? "Stopping…" : "Stop shift";
+    pauseBtn.disabled = inactive;
+    stopBtn.disabled = inactive || Boolean(d.stopRequested);
+    stopBtn.textContent = d.stopRequested && !inactive ? "Stopping…" : "Stop shift";
   }
 
   function render(d) {
