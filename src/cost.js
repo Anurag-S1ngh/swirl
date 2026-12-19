@@ -51,7 +51,7 @@ function costRows(queue, findings) {
 
 /** Spend breakdown for the current shift ledger: totals, budget, outcomes, attempts, strategies, top spenders. */
 export function buildCostReport(ledger, config = {}) {
-  if (!ledger || !ledger.findings) return { ok: false, error: "No shift ledger in state yet — run a shift first." };
+  if (!ledger?.findings) return { ok: false, error: "No shift ledger in state yet — run a shift first." };
   const queue = Array.isArray(ledger.queue) ? ledger.queue : [];
   const rows = costRows(queue, ledger.findings);
   const sumFindingsUsd = round2(rows.reduce((sum, row) => sum + row.costUsd, 0));

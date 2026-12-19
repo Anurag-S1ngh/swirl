@@ -144,10 +144,11 @@ export async function retryFinding(config, args, { project, unit, runShiftFn = r
 export function renderRetryResult(result) {
   const prev = result.previous;
   const priorReason = prev.reason ? ` — ${String(prev.reason).slice(0, 160)}` : "";
+  const strategyPart = result.strategy ? ` · strategy ${result.strategy}` : "";
   const lines = [
     `${result.project} retry · ${result.key}`,
     `Was: ${prev.status} · ${prev.attempts} attempt${prev.attempts === 1 ? "" : "s"} · $${Number(prev.costUsd || 0).toFixed(2)}${priorReason}`,
-    `Now: ${result.status} · ${result.attempts} attempt${result.attempts === 1 ? "" : "s"} · $${result.costUsd.toFixed(2)}${result.strategy ? ` · strategy ${result.strategy}` : ""}`,
+    `Now: ${result.status} · ${result.attempts} attempt${result.attempts === 1 ? "" : "s"} · $${result.costUsd.toFixed(2)}${strategyPart}`,
     `Caps for the retry: ${result.overrides.attempts} attempts · ${result.overrides.maxLines} changed source lines · $${result.overrides.budget} per ${result.unit}`
   ];
   if (result.reason) lines.push(`Reason: ${result.reason}`);

@@ -121,34 +121,57 @@ export async function runGc(config, { dryRun = false, gitRun, remove } = {}) {
   return { dryRun: false, plan, result, kept: { baseline: existsSync(join(config.stateDir, "sonar", "baseline.json")), paused: isPaused(config.stateDir), stopRequested: stopFileExists(config.stateDir) } };
 }
 
-export function renderGc(out, projectName = "Shift") {
-  const plan = out.plan;
-  const verb = out.dryRun ? "would remove" : "removed";
-  const lines = [`${projectName} gc${out.dryRun ? " (dry run)" : ""}`];
-  const emit = (kind, items) => {
+function pushGcItems(lines, verb, pairs) {
+  for (const [kind, items] of pairs) {
     for (const path of items) lines.push(`  ${verb} ${kind.padEnd(11)} ${path}`);
-  };
-  if (out.result) {
-    emit("worktree", out.result.removedWorktrees);
-    emit("dir", out.result.removedDirs);
-    emit("shift state", out.result.removedShiftStates);
-    if (out.result.removedStaleLock) lines.push("  removed stale lock      .state/shift.pid");
-    for (const error of out.result.errors) lines.push(`  ! error                 ${error}`);
-  } else {
-    emit("worktree", plan.worktrees);
-    emit("leftover dir", plan.orphanDirs);
-    emit("cache dir", plan.caches);
-    emit("shift state", plan.shiftStates);
-    if (plan.staleLock) lines.push("  would remove stale lock .state/shift.pid");
   }
-  const counts = out.result
-    ? [out.result.removedWorktrees.length + out.result.removedDirs.length + out.result.removedShiftStates.length + (out.result.removedStaleLock ? 1 : 0)]
-    : [plan.worktrees.length + plan.orphanDirs.length + plan.caches.length + plan.shiftStates.length + (plan.staleLock ? 1 : 0)];
-  if (counts[0] === 0) lines.push("Nothing to clean.");
-  else lines.push(`${counts[0]} item${counts[0] === 1 ? "" : "s"} ${out.dryRun ? "would be removed (dry run, nothing deleted)" : "removed"}.`);
-  const pausedPart = out.kept?.paused ? ", PAUSE sentinel" : "";
-  const stopPart = out.kept?.stopRequested ? ", STOP sentinel" : "";
-  const activePart = plan.activeShift ? `, active shift state (${plan.activeShift})` : "";
-  lines.push(`Kept: ledger, run logs/reports, SonarQube baseline${pausedPart}${stopPart}${activePart}.`);
+}
+
+function gcItemCount(out) {
+  const source = out.result ?? out.plan;
+  const worktrees = out.result ? source.removedWorktrees : source.worktrees;
+  const dirs = out.result ? source.removedDirs : [...source.orphanDirs, ...source.caches];
+  const shiftStates = out.result ? source.removedShiftStates : source.shiftStates;
+  const stale = out.result ? source.removedStaleLock : Boolean(source.staleLock);
+  return worktrees.length + dirs.length + shiftStates.length + (stale ? 1 : 0);
+}
+
+function keptLine(out) {
+  const extras = [];
+  if (out.kept?.paused) extras.push("PAUSE sentinel");
+  if (out.kept?.stopRequested) extras.push("STOP sentinel");
+  if (out.plan.activeShift) extras.push(`active shift state (${out.plan.activeShift})`);
+  const suffix = extras.length ? `, ${extras.join(", ")}` : "";
+  return `Kept: ledger, run logs/reports, SonarQube baseline${suffix}.`;
+}
+
+function renderGcResult(result, lines) {
+  pushGcItems(lines, "removed", [
+    ["worktree", result.removedWorktrees],
+    ["dir", result.removedDirs],
+    ["shift state", result.removedShiftStates]
+  ]);
+  if (result.removedStaleLock) lines.push("  removed stale lock      .state/shift.pid");
+  for (const error of result.errors) lines.push(`  ! error                 ${error}`);
+}
+
+function renderGcPlan(plan, lines) {
+  pushGcItems(lines, "would remove", [
+    ["worktree", plan.worktrees],
+    ["leftover dir", plan.orphanDirs],
+    ["cache dir", plan.caches],
+    ["shift state", plan.shiftStates]
+  ]);
+  if (plan.staleLock) lines.push("  would remove stale lock .state/shift.pid");
+}
+
+export function renderGc(out, projectName = "Shift") {
+  const lines = [`${projectName} gc${out.dryRun ? " (dry run)" : ""}`];
+  if (out.result) renderGcResult(out.result, lines);
+  else renderGcPlan(out.plan, lines);
+  const count = gcItemCount(out);
+  if (count === 0) lines.push("Nothing to clean.");
+  else lines.push(`${count} item${count === 1 ? "" : "s"} ${out.dryRun ? "would be removed (dry run, nothing deleted)" : "removed"}.`);
+  lines.push(keptLine(out));
   return lines.join("\n");
 }
