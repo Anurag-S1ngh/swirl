@@ -230,20 +230,27 @@ export function checkReport({ runsDir, shiftId, logSha, expected, derived }) {
   return { id: "report", status: "ok", detail: `HTML fingerprint matches run log (${logSha.slice(0, 12)}…) · ${expected.length} PR card(s) & links match` };
 }
 
-function firstCount(text, patterns) {
-  for (const pattern of patterns) {
-    const match = pattern.exec(text);
-    if (match) return Number(match[1]);
+function parseCount(raw) {
+  if (!raw) return null;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 0 && String(value) === raw ? value : null;
+}
+
+function countBefore(words, labels) {
+  for (let i = 1; i < words.length; i += 1) {
+    if (labels.includes(words[i])) return parseCount(words[i - 1]);
   }
   return null;
 }
 
+/** Parse git's diffstat summary ("2 files changed, 5 insertions(+), 1 deletion(-)") without regex backtracking. */
 export function diffStatNumbers(stat) {
   const text = String(stat ?? "");
-  const files = firstCount(text, [/(\d+) files changed/, /(\d+) file changed/]);
+  const words = text.split(",").flatMap((part) => part.trim().split(" ")).filter(Boolean);
+  const files = countBefore(words, ["file", "files"]);
   if (files === null) return null;
-  const additions = firstCount(text, [/(\d+) insertions\(\+\)/, /(\d+) insertion\(\+\)/]) ?? 0;
-  const deletions = firstCount(text, [/(\d+) deletions\(-\)/, /(\d+) deletion\(-\)/]) ?? 0;
+  const additions = countBefore(words, ["insertion(+)", "insertions(+)"]) ?? 0;
+  const deletions = countBefore(words, ["deletion(-)", "deletions(-)"]) ?? 0;
   return { files, additions, deletions };
 }
 
