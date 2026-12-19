@@ -96,13 +96,35 @@ echo "<sonar token>" > ~/.sonar-token && chmod 600 ~/.sonar-token
 One-time SonarQube setup for the target project: make `swirl/*` branches long-lived (Administration → Branches, or `api/settings/set` with `sonar.branch.longLivedBranches.regex=(branch|release)-.*|swirl/.*`).
 
 ```bash
-npm test                    # 51 tests: guard, SonarQube diff, retries, pull-the-plug, report…
+npm test                    # 87 tests: guard, SonarQube diff, retries, pull-the-plug, evidence, controls, doctor, plan, audit, report…
 npm run start:stub          # whole pipeline with fake side effects (no Tirion, no GitHub)
+npm run doctor              # preflight the live setup before spending anything
 SWIRL_MAX_FINDINGS=2 npm run start:live         # two real fixes
 SWIRL_DUTY_HOURS=6.5 npm run night-shift        # the real thing, supervised
 ```
 
 Prove the crash-safety yourself: start `npm run start:stub`, `kill -9` it mid-step, start it again, then `grep shift.resumed runs/*.jsonl`.
+
+## Operate & verify
+
+Every attempt that passes the Gatekeeper also records its evidence in the ledger: the guarded diff (capped, with truncation noted), diffstat, changed files and line coverage parsed from the lcov report (plus the SonarQube verdict and commit). New reports show the diff inside each PR's proof drawer.
+
+```bash
+npm run doctor              # preflight: Node, budgets, Tirion, gh + fork, SonarQube token/API/long-lived branches, target, worktrees, state lock, npx, webhook
+SWIRL_MODE=live npm run plan            # read-only queue: ranked findings, skips branches with an open PR, estimates spend from the last ledger
+SWIRL_MODE=live npm run plan -- --write    # also writes runs/plan.md (add --json for machines)
+npm run audit               # verify a shift: log ↔ ledger ↔ report fingerprint/cards ↔ GitHub drafts ↔ SonarQube branches & gates
+npm run audit -- shift-2026-12-17T16-05-49-060Z-1f19ade1   # archived shift (log-only ledger check)
+npm run audit -- --offline  # skip GitHub/SonarQube
+npm run status              # progress, spend, current finding, pause/stop flags (--json); `npm run live` for the browser dashboard
+npm run pause               # hold before the next finding/attempt (in-place; resumable)
+npm run unpause             # release the hold
+npm run stop                # graceful stop: finishes the in-flight attempt, writes the report, exits 0; the shift stays resumable
+```
+
+- **Lock**: `.state/shift.pid` names the live process; a second shift on the same state dir refuses to start, and a stale lock left by `kill -9` is ignored and replaced.
+- **Graceful stop vs kill -9**: `npm run stop` (or `SIGTERM`/`SIGINT`) stops before the next attempt, records `stoppedReason`, writes the report with the unfinished findings still listed and leaves the ledger resumable — `npm run start` / `npm run night-shift` picks up where it stopped. `kill -9` still works: the supervisor restarts and resumes from checkpoints.
+- **Audit checks**: log integrity (JSONL, no secrets), ledger ↔ terminal events / restarts / cost / finish counts, HTML run-log fingerprint + PR card/link count vs the log and Markdown, each PR present on the fork as a draft on `swirl/<key>`, and SonarQube: finding gone on `swirl/<key>`, gate OK on `swirl-gate/<key>`, non-PR findings still open on main. Warnings (e.g. a human merged a draft after the report) still pass; hard mismatches exit 1.
 
 ## Configuration
 
@@ -131,7 +153,8 @@ Read from the environment in `src/config.js` (see `.env.example`; nothing loads 
 
 | Path | What it holds |
 | --- | --- |
-| `.state/ledger.json` | Shift id, deadlines, budgets, restart count, queue, and per-finding status, attempts, costs, rejections, test and SonarQube results, PR. |
+| `.state/ledger.json` | Shift id, deadlines, budgets, restart count, queue, and per-finding status, attempts, costs, rejections, evidence (diff, diffstat, changed files, coverage), test and SonarQube results, PR. |
+| `.state/shift.pid`, `.state/PAUSE`, `.state/STOP` | Live-process lock, pause sentinel and graceful-stop sentinel used by `npm run status\|pause\|unpause\|stop`. |
 | `.state/shifts/<shiftId>/checkpoints/<key>.a<n>.json` | Omega checkpoint for attempt *n* of a finding. |
 | `.state/shifts/<shiftId>/journal/<key>.a<n>.json` | Omega's durable tool journal for that attempt. |
 | `.state/worktrees/<key>/` | The finding's git worktree (branch `swirl/<key>`). |

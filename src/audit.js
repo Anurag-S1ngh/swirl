@@ -1,0 +1,387 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { hasSecret } from "./runlog.js";
+import { createSonarClient } from "./sonar.js";
+import { readJson } from "./store.js";
+
+const execFileAsync = promisify(execFile);
+
+const TERMINAL_EVENTS = new Map([
+  ["finding.done", "pr_opened"],
+  ["finding.failed", "failed"],
+  ["finding.skipped", "skipped"],
+  ["finding.reverted", "reverted"]
+]);
+const PR_STATUS = "pr_opened";
+
+const firstLine = (text, max = 200) => String(text ?? "").split("\n").map((line) => line.trim()).find(Boolean)?.slice(0, max) ?? "";
+const normalizeUrl = (url) => String(url ?? "").trim().replace(/\/$/, "");
+const statusCounts = (checks, status) => checks.filter((check) => check.status === status).length;
+
+/** Latest shift id from runs/*.jsonl (shift ids sort chronologically). */
+export function latestShift(runsDir) {
+  if (!existsSync(runsDir)) return null;
+  const files = readdirSync(runsDir).filter((name) => name.endsWith(".jsonl")).sort();
+  const newest = files.at(-1);
+  return newest ? newest.slice(0, -".jsonl".length) : null;
+}
+
+function readLogStrict(file) {
+  const raw = readFileSync(file, "utf8");
+  const events = [];
+  let malformed = 0;
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed && typeof parsed === "object") events.push(parsed);
+      else malformed += 1;
+    } catch {
+      malformed += 1;
+    }
+  }
+  return { raw, events, malformed };
+}
+
+/** What the run log alone proves: terminal statuses, PR URLs, resumes, finish counts and cost. */
+export function deriveFromLog(events) {
+  const findings = {};
+  let restarts = 0;
+  let finishedEvent = false;
+  let stoppedEvent = false;
+  let finishedCounts = null;
+  let costUsd = null;
+  for (const event of events) {
+    const kind = event?.event;
+    if (kind === "shift.resumed") restarts += 1;
+    if (kind === "finding.started" || kind === "finding.retry" || kind === "finding.resumed") {
+      const entry = (findings[event.key] ??= {});
+      entry.attempts = Math.max(entry.attempts ?? 0, Number(event.attempt) || 0);
+    }
+    if (TERMINAL_EVENTS.has(kind) && typeof event.key === "string") {
+      const status = TERMINAL_EVENTS.get(kind);
+      const entry = (findings[event.key] ??= {});
+      entry.status = status;
+      if (status === PR_STATUS) entry.prUrl = typeof event.result?.url === "string" ? event.result.url : "";
+      if (typeof event.reason === "string") entry.reason = event.reason;
+    }
+    if (kind === "shift.finished") {
+      finishedEvent = true;
+      finishedCounts = event.counts && typeof event.counts === "object" ? event.counts : null;
+      costUsd = typeof event.costUsd === "number" ? event.costUsd : null;
+    }
+    if (kind === "shift.stopped") stoppedEvent = true;
+  }
+  return { findings, restarts, finishedEvent, stoppedEvent, finishedCounts, costUsd };
+}
+
+function loadLedger(stateDir, shiftId) {
+  const ledger = readJson(join(stateDir, "ledger.json"));
+  return ledger && ledger.shiftId === shiftId ? ledger : null;
+}
+
+export function expectedPrsFrom(ledger, derived, prefix) {
+  const out = [];
+  if (ledger) {
+    for (const item of ledger.queue ?? []) {
+      const entry = ledger.findings?.[item.key] ?? {};
+      if (entry.status !== PR_STATUS) continue;
+      const url = entry.pr?.url ?? entry.result?.url ?? "";
+      if (url) out.push({ key: item.key, url: String(url).trim(), branch: `${prefix}/${item.key}` });
+    }
+    return out;
+  }
+  for (const [key, entry] of Object.entries(derived.findings)) {
+    if (entry.status === PR_STATUS && entry.prUrl) out.push({ key, url: entry.prUrl.trim(), branch: `${prefix}/${key}` });
+  }
+  return out;
+}
+
+function unreviewedKeysFrom(ledger, derived) {
+  if (ledger) {
+    return (ledger.queue ?? []).map((item) => item.key).filter((key) => ledger.findings?.[key]?.status !== PR_STATUS);
+  }
+  return Object.entries(derived.findings)
+    .filter(([, entry]) => entry.status && entry.status !== PR_STATUS)
+    .map(([key]) => key);
+}
+
+/* ---------- the five checks ---------- */
+
+export function checkLog(log, config) {
+  if (!log.events.length) return { id: "log", status: "fail", detail: "run log has no parsable events", issues: ["no JSONL events"] };
+  const issues = [];
+  if (log.malformed > 0) issues.push(`${log.malformed} malformed JSONL line(s)`);
+  if (hasSecret(log.raw, [config.sonar?.token])) issues.push("a configured secret or a token-shaped string appears in the run log");
+  if (!log.events.some((event) => event.event === "shift.started")) issues.push("no shift.started event");
+  if (issues.length) return { id: "log", status: "fail", detail: `${log.events.length} events; ${issues[0]}`, issues };
+  return { id: "log", status: "ok", detail: `${log.events.length} events · 0 malformed · no secrets` };
+}
+
+function compareLedgerEntry(item, ledgerEntry, derived, issues) {
+  const status = ledgerEntry.status;
+  const logEntry = derived.findings[item.key];
+  if (!logEntry || logEntry.status !== status) {
+    issues.push(`${item.key}: ledger says ${status}, run log says ${logEntry?.status ?? "no terminal event"}`);
+    return;
+  }
+  if (status !== PR_STATUS) return;
+  const ledgerUrl = ledgerEntry.pr?.url ?? ledgerEntry.result?.url ?? "";
+  if (logEntry.prUrl && ledgerUrl && logEntry.prUrl !== ledgerUrl) issues.push(`${item.key}: ledger PR ${ledgerUrl} ≠ log PR ${logEntry.prUrl}`);
+}
+
+function compareFinish(ledger, derived, ledgerCounts, issues) {
+  if (derived.finishedEvent && !ledger.finishedAt) issues.push("run log says shift.finished but the ledger has no finishedAt");
+  if (!derived.finishedEvent && ledger.finishedAt) issues.push("ledger has finishedAt but the run log has no shift.finished event");
+  if (derived.finishedCounts) {
+    for (const status of Object.keys(ledgerCounts)) {
+      const logged = Number(derived.finishedCounts[status]) || 0;
+      if (logged !== ledgerCounts[status]) issues.push(`shift.finished counts.${status}=${logged} ≠ ledger ${ledgerCounts[status]}`);
+    }
+  }
+  if ((ledger.restarts ?? 0) !== derived.restarts) issues.push(`restarts: ledger ${ledger.restarts ?? 0} ≠ log shift.resumed ${derived.restarts}`);
+  if (derived.costUsd != null && ledger.costUsd != null && Math.abs(Number(ledger.costUsd) - derived.costUsd) > 0.011) {
+    issues.push(`cost: ledger $${Number(ledger.costUsd).toFixed(2)} ≠ log $${derived.costUsd.toFixed(2)}`);
+  }
+}
+
+export function checkLedgerVsLog({ ledger, derived }) {
+  if (!ledger) return { id: "ledger", status: "skip", detail: "no local ledger for this shift (log-only audit)" };
+  const issues = [];
+  const counts = { [PR_STATUS]: 0, skipped: 0, failed: 0, reverted: 0 };
+  let unfinished = 0;
+  for (const item of ledger.queue ?? []) {
+    const entry = ledger.findings?.[item.key] ?? {};
+    if (!Object.hasOwn(counts, entry.status)) {
+      unfinished += 1;
+      continue;
+    }
+    counts[entry.status] += 1;
+    compareLedgerEntry(item, entry, derived, issues);
+  }
+  for (const [key, logEntry] of Object.entries(derived.findings)) {
+    if (!logEntry.status) continue;
+    const ledgerStatus = ledger.findings?.[key]?.status;
+    if (ledgerStatus !== logEntry.status) issues.push(`${key}: log says ${logEntry.status}, ledger says ${ledgerStatus ?? "missing"}`);
+  }
+  compareFinish(ledger, derived, counts, issues);
+  if (unfinished > 0 && ledger.finishedAt) issues.push(`${unfinished} queued finding(s) are not final although the ledger says finished`);
+  if (issues.length) return { id: "ledger", status: "fail", detail: `${issues.length} ledger/log mismatch(es)`, issues };
+  const state = ledger.finishedAt ? "finished" : "resumable (not finished)";
+  const cost = Number.isFinite(Number(ledger.costUsd)) ? `$${Number(ledger.costUsd).toFixed(2)}` : "n/a";
+  return { id: "ledger", status: "ok", detail: `${(ledger.queue ?? []).length} queued · counts match terminal events · ${cost} · ${state}` };
+}
+
+const escapeAttr = (value) => String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+export function checkReport({ runsDir, shiftId, logSha, expected, derived }) {
+  const mdFile = join(runsDir, `${shiftId}.report.md`);
+  const htmlFile = join(runsDir, `${shiftId}.report.html`);
+  const hasMd = existsSync(mdFile);
+  const hasHtml = existsSync(htmlFile);
+  if (!hasMd && !hasHtml) {
+    if (derived.finishedEvent || derived.stoppedEvent) return { id: "report", status: "fail", detail: "report files are missing", issues: [`expected ${shiftId}.report.md and ${shiftId}.report.html in ${runsDir}`] };
+    return { id: "report", status: "skip", detail: "no report yet (shift still running)" };
+  }
+  const issues = [];
+  if (!hasMd) issues.push(`missing ${shiftId}.report.md`);
+  if (!hasHtml) issues.push(`missing ${shiftId}.report.html`);
+  if (hasHtml) {
+    const html = readFileSync(htmlFile, "utf8");
+    const match = /Run log SHA-256: <code>([0-9a-f]{64})<\/code>/.exec(html);
+    if (!match) issues.push("HTML report has no run-log SHA-256 fingerprint");
+    else if (match[1] !== logSha) issues.push(`HTML fingerprint ${match[1].slice(0, 12)}… ≠ run log ${logSha.slice(0, 12)}…`);
+    const cards = (html.match(/<li class="pr" data-key="/g) ?? []).length;
+    if (cards !== expected.length) issues.push(`HTML has ${cards} PR card(s), expected ${expected.length}`);
+    for (const pr of expected) {
+      if (!html.includes(`href="${escapeAttr(pr.url)}"`)) issues.push(`HTML has no link for ${pr.url}`);
+    }
+  }
+  if (hasMd && expected.length) {
+    const md = readFileSync(mdFile, "utf8");
+    for (const pr of expected) {
+      if (!md.includes(`](${pr.url})`)) issues.push(`Markdown has no PR link for ${pr.url}`);
+    }
+  }
+  if (issues.length) return { id: "report", status: "fail", detail: `${issues.length} report mismatch(es)`, issues };
+  return { id: "report", status: "ok", detail: `HTML fingerprint matches run log (${logSha.slice(0, 12)}…) · ${expected.length} PR card(s) & links match` };
+}
+
+export function checkGithub(prs, config, expected) {
+  if (!expected.length) return { id: "github", status: "ok", detail: "no PRs expected for this shift" };
+  const byUrl = new Map((Array.isArray(prs) ? prs : []).map((pr) => [normalizeUrl(pr.url), pr]));
+  const hard = [];
+  const soft = [];
+  for (const pr of expected) {
+    const found = byUrl.get(normalizeUrl(pr.url));
+    if (!found) {
+      hard.push(`PR missing on ${config.github.repo}: ${pr.url} (${pr.key})`);
+      continue;
+    }
+    if (found.headRefName !== pr.branch) hard.push(`${pr.url}: head branch is ${found.headRefName}, expected ${pr.branch}`);
+    if (found.isDraft !== true || found.state !== "OPEN") {
+      const draft = found.isDraft === true ? "draft" : "not draft";
+      soft.push(`${pr.url}: now ${found.state} (${draft}) — changed by a human after the report`);
+    }
+  }
+  if (hard.length) return { id: "github", status: "fail", detail: `${hard.length} PR problem(s) on ${config.github.repo}`, issues: [...hard, ...soft] };
+  if (soft.length) return { id: "github", status: "warn", detail: `${expected.length} PR(s) verified; ${soft.length} changed since the shift`, issues: soft };
+  return { id: "github", status: "ok", detail: `${expected.length} draft PR(s) open on ${config.github.repo} · head branches match ${config.scan.branchPrefix}/*` };
+}
+
+export function checkSonar(evidence, config, expected, unreviewed) {
+  const prefix = config.scan.branchPrefix;
+  const issues = [];
+  const soft = [];
+  const branches = new Map((evidence?.branches ?? []).map((branch) => [branch.key, branch]));
+  for (const pr of expected) {
+    const result = branches.get(pr.key);
+    if (!result) {
+      issues.push(`${pr.key}: no SonarQube result`);
+      continue;
+    }
+    if (result.stillOpen) issues.push(`${pr.key}: finding is still open on branch ${prefix}/${pr.key}`);
+    if (result.gate !== "OK") issues.push(`${pr.key}: quality gate on ${prefix}-gate/${pr.key} is ${result.gate}`);
+  }
+  const notes = [];
+  const checked = Number(evidence?.mainChecked) || 0;
+  const stillOpen = Array.isArray(evidence?.mainStillOpen) ? evidence.mainStillOpen : [];
+  if (checked > 0) {
+    notes.push(`${stillOpen.length}/${checked} non-PR finding(s) still open on main`);
+    const missing = unreviewed.filter((key) => !stillOpen.includes(key));
+    if (missing.length) soft.push(`${missing.length} non-PR finding(s) no longer open on main (fixed by a human?): ${missing.slice(0, 5).join(", ")}`);
+  }
+  const summary = `${expected.length} finding(s) gone on ${prefix}/* branches · gates OK on ${prefix}-gate/*${notes.length ? ` · ${notes.join(" · ")}` : ""}`;
+  if (issues.length) return { id: "sonar", status: "fail", detail: `${issues.length} SonarQube problem(s)`, issues: [...issues, ...soft] };
+  if (soft.length) return { id: "sonar", status: "warn", detail: summary, issues: soft };
+  return { id: "sonar", status: "ok", detail: summary };
+}
+
+/* ---------- live probes (gh + SonarQube) ---------- */
+
+async function fetchGithubPrs(config) {
+  const { stdout } = await execFileAsync(
+    "gh",
+    ["pr", "list", "--repo", config.github.repo, "--state", "all", "--json", "url,number,state,isDraft,headRefName,baseRefName", "--limit", "1000"],
+    { maxBuffer: 16 * 1024 * 1024, timeout: 60_000 }
+  );
+  return JSON.parse(stdout || "[]");
+}
+
+async function fetchSonarEvidence({ config, expected, unreviewed }) {
+  const client = createSonarClient(config.sonar);
+  const prefix = config.scan.branchPrefix;
+  const branches = [];
+  for (let i = 0; i < expected.length; i += 4) {
+    const batch = expected.slice(i, i + 4);
+    const settled = await Promise.all(
+      batch.map(async (pr) => {
+        const issues = await client.branchIssues(`${prefix}/${pr.key}`);
+        const gate = await client.qualityGate({ branch: `${prefix}-gate/${pr.key}` });
+        return { key: pr.key, stillOpen: issues.some((issue) => issue.key === pr.key), gate: gate.status };
+      })
+    );
+    branches.push(...settled);
+  }
+  let mainStillOpen = [];
+  if (unreviewed.length) {
+    const main = await client.openIssues(config.sonar.rules);
+    const openKeys = new Set(main.map((issue) => issue.key));
+    mainStillOpen = unreviewed.filter((key) => openKeys.has(key));
+  }
+  return { branches, mainChecked: unreviewed.length, mainStillOpen };
+}
+
+export function createAuditProbes() {
+  return { github: fetchGithubPrs, sonar: fetchSonarEvidence };
+}
+
+const failedCheck = (id, error) => ({
+  id,
+  status: "fail",
+  detail: `${id} check failed: ${firstLine(error?.message ?? error)}`,
+  issues: [String(error?.message ?? error).slice(0, 400)]
+});
+
+async function runGithubCheck(probe, config, expected, offline) {
+  if (offline) return { id: "github", status: "skip", detail: "offline: GitHub PR check skipped" };
+  if (!probe) return { id: "github", status: "skip", detail: "no GitHub probe" };
+  try {
+    return checkGithub(await probe(config), config, expected);
+  } catch (error) {
+    return failedCheck("github", error);
+  }
+}
+
+async function runSonarCheck(probe, config, expected, unreviewed, offline) {
+  if (offline) return { id: "sonar", status: "skip", detail: "offline: SonarQube check skipped" };
+  if (!probe) return { id: "sonar", status: "skip", detail: "no SonarQube probe" };
+  if (!expected.length && !unreviewed.length) return { id: "sonar", status: "ok", detail: "nothing to verify on SonarQube" };
+  try {
+    return checkSonar(await probe({ config, expected, unreviewed }), config, expected, unreviewed);
+  } catch (error) {
+    return failedCheck("sonar", error);
+  }
+}
+
+/**
+ * Read-only integrity audit of one shift: run log ↔ ledger ↔ written report ↔ GitHub draft PRs ↔
+ * SonarQube branches and quality gates. Works for a live/current shift (full ledger cross-check) and
+ * for archived shifts from their committed log + report (log-only derivations).
+ */
+export async function runAudit(config, { shiftId, offline = false, probes = {}, project } = {}) {
+  const shift = shiftId ?? latestShift(config.runsDir);
+  if (!shift) throw new Error(`no run logs found in ${config.runsDir}`);
+  const file = join(config.runsDir, `${shift}.jsonl`);
+  if (!existsSync(file)) throw new Error(`no run log for shift ${shift} in ${config.runsDir}`);
+  const log = readLogStrict(file);
+  const derived = deriveFromLog(log.events);
+  const ledger = loadLedger(config.stateDir, shift);
+  const logSha = createHash("sha256").update(log.raw).digest("hex");
+  const expected = expectedPrsFrom(ledger, derived, config.scan.branchPrefix);
+  const unreviewed = unreviewedKeysFrom(ledger, derived);
+  const activeProbes = { ...createAuditProbes(), ...probes };
+  const checks = [
+    checkLog(log, config),
+    checkLedgerVsLog({ ledger, derived }),
+    checkReport({ runsDir: config.runsDir, shiftId: shift, logSha, expected, derived }),
+    await runGithubCheck(activeProbes.github, config, expected, offline),
+    await runSonarCheck(activeProbes.sonar, config, expected, unreviewed, offline)
+  ];
+  const failed = statusCounts(checks, "fail");
+  return {
+    project: project ?? "",
+    shiftId: shift,
+    logSha256: logSha,
+    ok: failed === 0,
+    passed: statusCounts(checks, "ok"),
+    warned: statusCounts(checks, "warn"),
+    failed,
+    skipped: statusCounts(checks, "skip"),
+    expectedPrs: expected.length,
+    checks
+  };
+}
+
+const MARKS = { ok: "✓", warn: "!", fail: "✗", skip: "–" };
+const MAX_ISSUES = 8;
+
+export function renderAudit(report) {
+  const title = `Audit ${report.shiftId}${report.project ? ` (${report.project})` : ""}`;
+  const lines = [title];
+  for (const check of report.checks) {
+    lines.push(`${MARKS[check.status] ?? "?"} ${check.id.padEnd(7)} ${check.detail}`);
+    const issues = Array.isArray(check.issues) ? check.issues : [];
+    for (const issue of issues.slice(0, MAX_ISSUES)) lines.push(`          - ${issue}`);
+    if (issues.length > MAX_ISSUES) lines.push(`          … and ${issues.length - MAX_ISSUES} more`);
+  }
+  const parts = [`${report.passed} passed`];
+  if (report.warned) parts.push(`${report.warned} warning${report.warned === 1 ? "" : "s"}`);
+  if (report.failed) parts.push(`${report.failed} failed`);
+  if (report.skipped) parts.push(`${report.skipped} skipped`);
+  lines.push(`${report.ok ? "PASS" : "FAIL"} — ${parts.join(", ")}`);
+  return lines.join("\n");
+}

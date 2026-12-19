@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { scout } from "./agents/scout.js";
 import { writeMorningReport } from "./agents/scribe.js";
 import { loadConfig } from "./config.js";
+import { clearLock, clearStop, isPaused, pidAlive, readLock, stopFileExists, writeLock } from "./control.js";
 import { FINAL_STATUSES, Ledger } from "./ledger.js";
 import { createRunLog } from "./runlog.js";
 import { openPrBranches } from "./live/github.js";
@@ -15,6 +16,7 @@ import { STEPS, checkpointPath, failureReason, nextStepOf, runFinding } from "./
 const HOUR = 3_600_000;
 const RETRY = "retry";
 const DONE = "done";
+const STOPPED = "stopped";
 
 /**
  * One night shift. Scout ranks the findings; each finding goes through Omega workflows (Fixer →
@@ -29,6 +31,7 @@ class Shift {
     this.config = config;
     this.injected = findings;
     this.sleep = sleepFn;
+    this.stopSignal = null;
     mkdirSync(config.stateDir, { recursive: true });
     this.ledger = new Ledger(config.ledgerFile);
   }
@@ -43,8 +46,69 @@ class Shift {
     this.log = this.runLog.log;
   }
 
+  /* ---------- operator controls: lock, pause and graceful stop ---------- */
+
+  /** Claim .state/shift.pid; a live pid from another process blocks a second shift on the same state. */
+  acquireLock() {
+    const existing = readLock(this.config.stateDir);
+    if (existing && existing.pid !== process.pid && pidAlive(existing.pid)) {
+      throw new Error(`another shift is already running (pid ${existing.pid}); stop it first or use a different state dir`);
+    }
+    writeLock(this.config.stateDir, { shiftId: this.ledger.data?.shiftId ?? null, startedAt: this.ledger.data?.startedAt ?? null });
+  }
+
+  releaseLock() {
+    clearLock(this.config.stateDir);
+  }
+
+  requestStop(signal) {
+    this.stopSignal = signal;
+  }
+
+  stopRequested() {
+    return Boolean(this.stopSignal) || stopFileExists(this.config.stateDir);
+  }
+
+  pauseRequested() {
+    return isPaused(this.config.stateDir);
+  }
+
+  /** Where the shift is (or would resume), for pause/unpause log lines. */
+  where(finding) {
+    if (!finding) return "on patrol";
+    const key = finding.key;
+    const attempt = this.ledger.entry(key).attempts ?? 1;
+    return `finding ${this.position(finding)} (${key}), attempt ${attempt}, step=${nextStepOf(this.config, key, attempt)}`;
+  }
+
+  /** Hold before starting work while the PAUSE sentinel exists; a stop request ends the hold. */
+  async waitWhilePaused(finding) {
+    if (!this.pauseRequested() || this.stopRequested()) return;
+    const where = this.where(finding);
+    const base = { agent: "shift", key: finding?.key, position: finding ? this.position(finding) : undefined };
+    this.log("shift.paused", { ...base, message: `Paused at ${where}` });
+    while (this.pauseRequested() && !this.stopRequested()) await sleep(250);
+    if (!this.stopRequested()) this.log("shift.unpaused", { ...base, message: `Unpaused at ${where}` });
+  }
+
+  /** Interruptible wait: returns STOPPED promptly on a stop request, holds through a pause. */
+  async resting(ms) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (this.stopRequested()) return STOPPED;
+      if (this.pauseRequested()) {
+        await this.waitWhilePaused(null);
+        continue;
+      }
+      await sleep(Math.min(250, end - Date.now()));
+    }
+    return DONE;
+  }
+
   /** Resume an unfinished shift from its ledger, or start a new one. */
   async open() {
+    this.acquireLock();
+    clearStop(this.config.stateDir);
     if (this.ledger.exists && !this.ledger.data.finishedAt) this.resume();
     else await this.start();
     // Checkpoints and the tool journal belong to this shift: a new shift must never inherit
@@ -60,11 +124,15 @@ class Shift {
       reject: (key, rejection) => ledger.reject(key, rejection),
       log
     };
+    writeLock(this.config.stateDir, { shiftId: this.ledger.shiftId, startedAt: this.ledger.data.startedAt });
   }
 
   resume() {
     const { ledger } = this;
     ledger.noteRestart();
+    // A graceful stop leaves a reason for the unfinished report; resuming clears it.
+    ledger.data.stoppedReason = null;
+    ledger.save();
     this.openRunLog();
     const next = ledger.pending()[0];
     const done = ledger.queue.length - ledger.pending().length;
@@ -160,8 +228,8 @@ class Shift {
     this.log("finding.error", { agent: "shift", position, key, attempt, reason, message: "retrying this attempt once" });
     rmSync(checkpointPath(this.config, key, attempt), { force: true });
     rmSync(join(this.config.journalDir, `${key.replaceAll(/[^\w-]/g, "_")}.a${attempt}.json`), { force: true });
-    await this.sleep(this.config.mode === "live" ? 120_000 : 10);
-    return RETRY;
+    const rested = await this.resting(this.config.mode === "live" ? 120_000 : 10);
+    return rested === STOPPED ? STOPPED : RETRY;
   }
 
   /** Why a rejected finding must stop here (attempts, budget, time), or null to retry. */
@@ -186,6 +254,8 @@ class Shift {
   async workFinding(finding) {
     const key = finding.key;
     for (;;) {
+      await this.waitWhilePaused(finding);
+      if (this.stopRequested()) return STOPPED;
       const attempt = this.ledger.entry(key).attempts ?? 1;
       const output = await this.runAttempt(finding, attempt);
       if (output.status === "succeeded") {
@@ -194,18 +264,22 @@ class Shift {
       const entry = this.ledger.entry(key);
       const rejection = entry.lastRejection?.attempt === attempt ? entry.lastRejection : null;
       const next = rejection ? this.onRejection(finding, attempt, rejection) : await this.onError(finding, attempt, output);
+      if (next === STOPPED) return STOPPED;
       if (next === DONE) return DONE;
     }
   }
 
   async workQueue() {
     for (const finding of this.ledger.pending()) {
+      await this.waitWhilePaused(finding);
+      if (this.stopRequested()) return;
       const stop = this.stopReason();
       if (stop) {
         this.ledger.data.stoppedReason = stop;
         this.finish(finding.key, "skipped", { reason: stop }, "finding.skipped", { agent: "shift" });
       } else {
-        await this.workFinding(finding);
+        const outcome = await this.workFinding(finding);
+        if (outcome === STOPPED) return;
       }
     }
   }
@@ -213,10 +287,12 @@ class Shift {
   /** On duty until dutyUntil: patrol SonarQube for findings that were not there when the shift began. */
   async patrol() {
     const until = () => Date.parse(this.ledger.data.dutyUntil);
-    while (Date.now() < until() && !this.stopReason()) {
+    while (Date.now() < until() && !this.stopReason() && !this.stopRequested()) {
+      await this.waitWhilePaused(null);
+      if (this.stopRequested()) return;
       const wait = Math.max(0, Math.min(this.config.patrolMinutes * 60_000, until() - Date.now()));
       this.log("patrol.waiting", { agent: "scout", minutes: Math.round(wait / 60_000), message: `on patrol, next check in ${Math.round(wait / 60_000)} min` });
-      await this.sleep(wait);
+      if ((await this.resting(wait)) === STOPPED) return;
       await this.patrolOnce();
     }
   }
@@ -245,28 +321,56 @@ class Shift {
     return counts;
   }
 
-  async close() {
+  async writeReport() {
     const { ledger, log } = this;
-    const counts = this.counts();
-    log("shift.finished", { agent: "shift", counts, costUsd: ledger.data.costUsd, restarts: ledger.data.restarts, message: JSON.stringify(counts) });
     try {
       const report = await writeMorningReport(this.config, ledger.data, this.runLog.file);
       log("report.written", { agent: "scribe", markdown: report.markdownFile, html: report.htmlFile, delivered: report.delivered, message: report.markdownFile });
     } catch (error) {
       log("report.failed", { agent: "scribe", reason: String(error?.message ?? error).slice(0, 500) });
     }
+  }
+
+  async close() {
+    const { ledger, log } = this;
+    const counts = this.counts();
+    log("shift.finished", { agent: "shift", counts, costUsd: ledger.data.costUsd, restarts: ledger.data.restarts, message: JSON.stringify(counts) });
+    await this.writeReport();
     // Marked finished only after the report: a crash while writing it resumes straight into the report.
     ledger.finish();
     return { ledger: ledger.data, counts, allFinal: ledger.queue.every((f) => FINAL_STATUSES.has(ledger.status(f.key))) };
+  }
+
+  /** Operator stop: keep the ledger resumable, note why, and still write the morning report. */
+  async stopGracefully() {
+    const { ledger, log } = this;
+    const reason = `stopped by operator (${this.stopSignal ?? "STOP sentinel"})`;
+    ledger.data.stoppedReason = reason;
+    ledger.save();
+    const done = ledger.queue.length - ledger.pending().length;
+    log("shift.stopped", { agent: "shift", reason, done, total: ledger.queue.length, pending: ledger.pending().length, message: reason });
+    await this.writeReport();
+    return { ledger: ledger.data, counts: this.counts(), stopped: true, allFinal: false };
   }
 }
 
 export async function runShift(config = loadConfig(), { findings, sleepFn = sleep } = {}) {
   const shift = new Shift(config, { findings, sleepFn });
-  await shift.open();
-  await shift.workQueue();
-  await shift.patrol();
-  return shift.close();
+  const onSignal = (signal) => shift.requestStop(signal);
+  process.on("SIGTERM", onSignal);
+  process.on("SIGINT", onSignal);
+  try {
+    await shift.open();
+    await shift.workQueue();
+    if (shift.stopRequested()) return await shift.stopGracefully();
+    await shift.patrol();
+    if (shift.stopRequested()) return await shift.stopGracefully();
+    return await shift.close();
+  } finally {
+    process.off("SIGTERM", onSignal);
+    process.off("SIGINT", onSignal);
+    shift.releaseLock();
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -1,0 +1,260 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { latestShift, renderAudit, runAudit } from "../src/audit.js";
+import { loadConfig } from "../src/config.js";
+
+const SHIFT = "shift-2026-12-17T18-00-00-000Z-aaaaaaaa";
+
+function setup(t, options = {}) {
+  const base = mkdtempSync(join(tmpdir(), "audit-test-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const stateDir = join(base, "state");
+  const runsDir = join(base, "runs");
+  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(runsDir, { recursive: true });
+  const baseConfig = loadConfig();
+  const config = loadConfig({
+    mode: "stub",
+    stateDir,
+    runsDir,
+    ledgerFile: join(stateDir, "ledger.json"),
+    github: { ...baseConfig.github, repo: "acme/fork" },
+    sonar: { ...baseConfig.sonar, token: "test-secret-token-123456", project: "acme_proj", organization: "acme" }
+  });
+  const prefix = config.scan.branchPrefix;
+  const shiftId = options.shiftId ?? SHIFT;
+  const urlA = "https://github.com/acme/fork/pull/12";
+  const urlB = "https://github.com/acme/fork/pull/13";
+  const ledger = {
+    shiftId,
+    startedAt: "2026-12-17T18:00:00.000Z",
+    finishedAt: "2026-12-17T19:00:00.000Z",
+    restarts: 0,
+    costUsd: 1.5,
+    mode: "stub",
+    queue: [
+      { key: "a", file: "src/a.js", line: 1 },
+      { key: "b", file: "src/b.js", line: 2 }
+    ],
+    findings: {
+      a: { status: "pr_opened", attempts: 1, pr: { url: urlA, number: 12 }, result: { url: urlA } },
+      b: { status: "pr_opened", attempts: 2, pr: { url: urlB, number: 13 }, result: { url: urlB } }
+    }
+  };
+  const events = [
+    { ts: "2026-12-17T18:00:00.000Z", event: "shift.started", total: 2 },
+    { ts: "2026-12-17T18:01:00.000Z", event: "finding.started", key: "a", attempt: 1, step: "fix" },
+    { ts: "2026-12-17T18:10:00.000Z", event: "finding.done", key: "a", attempt: 1, result: { key: "a", url: urlA } },
+    { ts: "2026-12-17T18:11:00.000Z", event: "finding.started", key: "b", attempt: 1, step: "fix" },
+    { ts: "2026-12-17T18:20:00.000Z", event: "gate.rejected", key: "b", attempt: 1, stage: "sonar" },
+    { ts: "2026-12-17T18:21:00.000Z", event: "finding.retry", key: "b", attempt: 2, step: "fix" },
+    { ts: "2026-12-17T18:40:00.000Z", event: "finding.done", key: "b", attempt: 2, result: { key: "b", url: urlB } },
+    { ts: "2026-12-17T19:00:00.000Z", event: "shift.finished", counts: { pr_opened: 2 }, costUsd: 1.5, restarts: 0 }
+  ];
+  if (options.mutate) options.mutate({ ledger, events, config });
+  const logFile = join(runsDir, `${shiftId}.jsonl`);
+  writeFileSync(logFile, `${events.map((event) => JSON.stringify(event)).join("\n")}\n`);
+  if (options.ledgerOverride) writeFileSync(join(stateDir, "ledger.json"), JSON.stringify(options.ledgerOverride));
+  else if (options.withLedger !== false) writeFileSync(join(stateDir, "ledger.json"), JSON.stringify(ledger));
+  const sha = createHash("sha256").update(readFileSync(logFile)).digest("hex");
+  const htmlFile = join(runsDir, `${shiftId}.report.html`);
+  const mdFile = join(runsDir, `${shiftId}.report.md`);
+  writeFileSync(htmlFile, `<footer>Run log SHA-256: <code>${sha}</code></footer>\n<ol id="pr-list"><li class="pr" data-key="a"><a href="${urlA}">#12</a></li>\n<li class="pr" data-key="b"><a href="${urlB}">#13</a></li></ol>`);
+  writeFileSync(mdFile, `# Report\n\n- [\`src/a.js:1\`](${urlA}) — ok\n- [\`src/b.js:2\`](${urlB}) — ok\n`);
+  const probes = {
+    github: async () => [
+      { url: urlA, isDraft: true, state: "OPEN", headRefName: `${prefix}/a` },
+      { url: urlB, isDraft: true, state: "OPEN", headRefName: `${prefix}/b` }
+    ],
+    sonar: async () => ({
+      branches: [
+        { key: "a", stillOpen: false, gate: "OK" },
+        { key: "b", stillOpen: false, gate: "OK" }
+      ],
+      mainChecked: 0,
+      mainStillOpen: []
+    })
+  };
+  return { base, stateDir, runsDir, config, ledger, events, logFile, htmlFile, mdFile, urlA, urlB, probes, prefix, sha };
+}
+
+const checkOf = (report, id) => report.checks.find((check) => check.id === id);
+
+test("a clean shift passes all five checks (log, ledger, report, GitHub, SonarQube)", async (t) => {
+  const s = setup(t);
+  const report = await runAudit(s.config, { probes: s.probes, project: "Demo" });
+  assert.equal(report.ok, true);
+  assert.equal(report.shiftId, SHIFT);
+  assert.equal(report.passed, 5);
+  assert.equal(report.failed, 0);
+  assert.equal(report.warned, 0);
+  assert.equal(report.skipped, 0);
+  assert.equal(report.expectedPrs, 2);
+  assert.deepEqual(report.checks.map((check) => check.id), ["log", "ledger", "report", "github", "sonar"]);
+  assert.match(checkOf(report, "ledger").detail, /2 queued · counts match terminal events · \$1\.50 · finished/);
+  assert.match(checkOf(report, "report").detail, /fingerprint matches run log/);
+  assert.match(checkOf(report, "github").detail, new RegExp(`2 draft PR\\(s\\) open on acme/fork · head branches match ${s.prefix}/\\*`));
+  assert.match(checkOf(report, "sonar").detail, new RegExp(`2 finding\\(s\\) gone on ${s.prefix}/\\* branches · gates OK on ${s.prefix}-gate/\\*`));
+  const text = renderAudit(report);
+  assert.ok(text.startsWith(`Audit ${SHIFT} (Demo)\n`));
+  assert.match(text, /✓ log\s+8 events · 0 malformed · no secrets/);
+  assert.match(text, /PASS — 5 passed$/);
+});
+
+test("ledger/log mismatches fail the audit: status, PR URL, restarts, counts, finish", async (t) => {
+  const s = setup(t, {
+    mutate: ({ ledger, events }) => {
+      ledger.findings.b.status = "failed";
+      ledger.restarts = 2;
+      ledger.costUsd = 9.5;
+      events[7].counts = { pr_opened: 1 };
+    }
+  });
+  const report = await runAudit(s.config, { probes: s.probes });
+  assert.equal(report.ok, false);
+  const ledgerCheck = checkOf(report, "ledger");
+  assert.equal(ledgerCheck.status, "fail");
+  const text = ledgerCheck.issues.join("\n");
+  assert.match(text, /b: ledger says failed, run log says pr_opened/);
+  assert.match(text, /b: log says pr_opened, ledger says failed/);
+  assert.match(text, /restarts: ledger 2 ≠ log shift\.resumed 0/);
+  assert.match(text, /cost: ledger \$9\.50 ≠ log \$1\.50/);
+  assert.match(text, /shift\.finished counts\.failed=0 ≠ ledger 1/);
+  assert.match(renderAudit(report), /FAIL — \d+ passed, \d+ failed/);
+});
+
+test("report tampering fails: wrong fingerprint, missing card, missing link, missing file", async (t) => {
+  const s = setup(t);
+  const html = readFileSync(s.htmlFile, "utf8");
+  writeFileSync(s.htmlFile, html.replace(s.sha, "0".repeat(64)));
+  let report = await runAudit(s.config, { probes: s.probes });
+  assert.equal(report.ok, false);
+  assert.match(checkOf(report, "report").issues.join("\n"), /HTML fingerprint 000000000000… ≠ run log/);
+
+  writeFileSync(s.htmlFile, html.replace('<li class="pr" data-key="b"><a href="https://github.com/acme/fork/pull/13">#13</a></li>', ""));
+  writeFileSync(s.mdFile, "# Report\n\n- [a](https://github.com/acme/fork/pull/12)\n");
+  report = await runAudit(s.config, { probes: s.probes });
+  const issues = checkOf(report, "report").issues.join("\n");
+  assert.match(issues, /HTML has 1 PR card\(s\), expected 2/);
+  assert.match(issues, /HTML has no link for https:\/\/github\.com\/acme\/fork\/pull\/13/);
+  assert.match(issues, /Markdown has no PR link for https:\/\/github\.com\/acme\/fork\/pull\/13/);
+});
+
+test("GitHub checks fail on a missing PR or wrong head branch, and warn when a human changes state", async (t) => {
+  const s = setup(t);
+  const prefix = s.prefix;
+  const missing = await runAudit(s.config, { probes: { ...s.probes, github: async () => [{ url: s.urlA, isDraft: true, state: "OPEN", headRefName: `${prefix}/a` }] } });
+  assert.equal(checkOf(missing, "github").status, "fail");
+  assert.match(checkOf(missing, "github").issues.join("\n"), /PR missing on acme\/fork: https:\/\/github\.com\/acme\/fork\/pull\/13/);
+
+  const wrongHead = await runAudit(s.config, { probes: { ...s.probes, github: async () => [
+    { url: s.urlA, isDraft: true, state: "OPEN", headRefName: "other-branch" },
+    { url: s.urlB, isDraft: true, state: "OPEN", headRefName: `${prefix}/b` }
+  ] } });
+  assert.equal(checkOf(wrongHead, "github").status, "fail");
+  assert.match(checkOf(wrongHead, "github").issues.join("\n"), /head branch is other-branch/);
+
+  const merged = await runAudit(s.config, { probes: { ...s.probes, github: async () => [
+    { url: s.urlA, isDraft: true, state: "OPEN", headRefName: `${prefix}/a` },
+    { url: s.urlB, isDraft: false, state: "MERGED", headRefName: `${prefix}/b` }
+  ] } });
+  assert.equal(merged.ok, true);
+  assert.equal(checkOf(merged, "github").status, "warn");
+  assert.equal(merged.warned, 1);
+  assert.match(checkOf(merged, "github").issues.join("\n"), /now MERGED \(not draft\)/);
+});
+
+test("SonarQube checks fail when the finding is still open or the gate is not OK, warn on main-branch drift", async (t) => {
+  const s = setup(t);
+  const bad = await runAudit(s.config, { probes: { ...s.probes, sonar: async () => ({
+    branches: [
+      { key: "a", stillOpen: true, gate: "OK" },
+      { key: "b", stillOpen: false, gate: "ERROR" }
+    ],
+    mainChecked: 0,
+    mainStillOpen: []
+  }) } });
+  assert.equal(bad.ok, false);
+  const issues = checkOf(bad, "sonar").issues.join("\n");
+  assert.match(issues, new RegExp(`a: finding is still open on branch ${s.prefix}/a`));
+  assert.match(issues, new RegExp(`b: quality gate on ${s.prefix}-gate/b is ERROR`));
+
+  const skipped = setup(t, {
+    mutate: ({ ledger, events }) => {
+      ledger.findings.b = { status: "skipped", attempts: 1, reason: "needs a human" };
+      events[6] = { ts: "2026-12-17T18:40:00.000Z", event: "finding.skipped", key: "b", attempt: 1, reason: "needs a human" };
+      events[7].counts = { pr_opened: 1, skipped: 1 };
+    }
+  });
+  writeFileSync(skipped.htmlFile, readFileSync(skipped.htmlFile, "utf8").replace(/<li class="pr" data-key="b">.*<\/li>/, ""));
+  writeFileSync(skipped.mdFile, `# Report\n\n- [\`src/a.js:1\`](${skipped.urlA}) — ok\n`);
+  let sonarArgs = null;
+  const report = await runAudit(skipped.config, {
+    probes: {
+      ...skipped.probes,
+      sonar: async (args) => {
+        sonarArgs = args;
+        return { branches: [{ key: "a", stillOpen: false, gate: "OK" }], mainChecked: args.unreviewed.length, mainStillOpen: [] };
+      }
+    }
+  });
+  assert.deepEqual(sonarArgs.unreviewed, ["b"]);
+  assert.deepEqual(sonarArgs.expected.map((pr) => pr.key), ["a"]);
+  assert.equal(report.ok, true);
+  assert.equal(checkOf(report, "sonar").status, "warn");
+  assert.match(checkOf(report, "sonar").issues.join("\n"), /1 non-PR finding\(s\) no longer open on main/);
+  assert.match(checkOf(report, "sonar").detail, /0\/1 non-PR finding\(s\) still open on main/);
+});
+
+test("secrets or malformed JSONL in the log fail the log check", async (t) => {
+  const s = setup(t);
+  writeFileSync(s.logFile, `${readFileSync(s.logFile, "utf8")}{"event":"leak","message":"sqp_abcdef1234567890"}\nnot json\n`);
+  const report = await runAudit(s.config, { offline: true });
+  const logCheck = checkOf(report, "log");
+  assert.equal(logCheck.status, "fail");
+  const issues = logCheck.issues.join("\n");
+  assert.match(issues, /malformed JSONL line/);
+  assert.match(issues, /secret or a token-shaped string/);
+  assert.ok(!issues.includes("sqp_abcdef1234567890"), "the secret must not be echoed in the report");
+});
+
+test("--offline skips GitHub and SonarQube and still verifies log, ledger and report", async (t) => {
+  const s = setup(t);
+  const report = await runAudit(s.config, { offline: true });
+  assert.equal(report.ok, true);
+  assert.equal(report.passed, 3);
+  assert.equal(report.skipped, 2);
+  assert.equal(checkOf(report, "github").status, "skip");
+  assert.equal(checkOf(report, "sonar").status, "skip");
+  assert.match(renderAudit(report), /PASS — 3 passed, 2 skipped$/);
+});
+
+test("log-only audit works for archived shifts (no matching ledger) and trusts derived statuses", async (t) => {
+  const s = setup(t, { withLedger: false });
+  const report = await runAudit(s.config, { probes: s.probes });
+  assert.equal(report.ok, true);
+  assert.equal(checkOf(report, "ledger").status, "skip");
+  assert.match(checkOf(report, "ledger").detail, /no local ledger/);
+  assert.equal(report.passed, 4);
+  assert.equal(report.expectedPrs, 2);
+
+  const other = setup(t, { ledgerOverride: { shiftId: "shift-other", queue: [], findings: {} } });
+  const mismatched = await runAudit(other.config, { probes: other.probes });
+  assert.equal(checkOf(mismatched, "ledger").status, "skip", "a ledger for a different shift is not used");
+});
+
+test("latestShift picks the newest log and unknown shifts fail loudly", async (t) => {
+  const base = mkdtempSync(join(tmpdir(), "audit-runs-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  assert.equal(latestShift(base), null);
+  writeFileSync(join(base, "shift-2026-12-17T18-00-00-000Z-bbbbbbbb.jsonl"), "");
+  writeFileSync(join(base, "shift-2026-12-18T18-00-00-000Z-aaaaaaaa.jsonl"), "");
+  writeFileSync(join(base, "plan.md"), "not a log");
+  assert.equal(latestShift(base), "shift-2026-12-18T18-00-00-000Z-aaaaaaaa");
+  const s = setup(t);
+  await assert.rejects(() => runAudit(s.config, { shiftId: "shift-missing", offline: true }), /no run log for shift shift-missing/);
+});

@@ -456,6 +456,25 @@ test("proof drawer, timeline, budget gauge, extra sorts and theme hooks", () => 
   assert.ok(html.includes("rules.sonarsource.com/javascript/RSPEC-2486/"));
 });
 
+test("proof drawer renders captured evidence: diff, coverage and stat, escaped", () => {
+  const ledger = makeLedger();
+  ledger.findings.f1.evidence = {
+    diff: "diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1,2 +1,2 @@\n-const x = <bad>;\n+const x = safe;\n",
+    diffStat: "1 file changed, 1 insertion(+), 1 deletion(-)",
+    filesChanged: ["a.js"],
+    coverage: { linesPct: 87.5, linesHit: 7, linesFound: 8 }
+  };
+  const { html } = buildReport({ project, ledger, events, now: NOW });
+  assert.ok(html.includes("1 file changed, 1 insertion(+), 1 deletion(-)"));
+  assert.ok(html.includes("coverage 87.5% of lines (7/8)"));
+  assert.ok(html.includes('class="proof-diff"'));
+  assert.ok(html.includes("diff-add"));
+  assert.ok(html.includes("diff-del"));
+  assert.ok(html.includes("diff-hunk"));
+  assert.ok(html.includes("&lt;bad&gt;"));
+  assert.ok(!html.includes("const x = <bad>;"));
+});
+
 test("log SHA-256 fingerprint renders in the footer when provided", () => {
   const { html } = buildReport({ project, ledger: makeLedger(), events, now: NOW, logSha256: "abc123" });
   assert.ok(html.includes("Run log SHA-256: <code>abc123</code>"));

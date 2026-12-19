@@ -36,6 +36,19 @@ export function createSonarClient({ url, organization, project, token }) {
       return body.projectStatus;
     },
 
+    /** Project-level settings by key (e.g. sonar.branch.longLivedBranches.regex); missing keys are omitted. */
+    async settings(keys) {
+      const body = await get("/api/settings/values", { component: project, keys: keys.join(",") });
+      const map = {};
+      for (const setting of body.settings ?? []) {
+        let value = setting.value;
+        if (value === undefined && Array.isArray(setting.values)) value = setting.values.join(",");
+        if (value === undefined && Array.isArray(setting.fieldValues)) value = setting.fieldValues.map((field) => field.value).join(",");
+        map[setting.key] = typeof value === "string" ? value : "";
+      }
+      return map;
+    },
+
     async ceTask(id) {
       const body = await get("/api/ce/task", { id });
       return body.task;

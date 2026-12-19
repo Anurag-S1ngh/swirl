@@ -4,6 +4,14 @@ import { appendJsonLine } from "./store.js";
 /** Token shapes that must never reach a log: SonarQube, GitHub, Anthropic/OpenAI-style keys. */
 const TOKEN_SHAPES = /\b(?:sq[upa]|gh[pousr]|github_pat|sk-ant|sk)_[\w-]{8,}/g;
 const isPrintable = (ch) => ch === "\n" || ch === "\t" || (ch >= " " && ch !== "\u007f");
+const LEAK_SHAPES = new RegExp(TOKEN_SHAPES.source);
+
+/** True when text contains a token-shaped string or one of the given secret values. */
+export function hasSecret(text, secrets = []) {
+  const value = String(text ?? "");
+  if (LEAK_SHAPES.test(value)) return true;
+  return secrets.some((secret) => secret && secret.length >= 8 && value.includes(secret));
+}
 
 /**
  * Strip secrets and control characters from text that goes to the console or the committed run

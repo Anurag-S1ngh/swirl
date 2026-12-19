@@ -196,6 +196,21 @@ function attemptsSummary(fd, attempts) {
   return "Passed on the first attempt.";
 }
 
+function evidenceForProof(evidence) {
+  if (!evidence || typeof evidence !== "object") return null;
+  const stat = typeof evidence.diffStat === "string" ? evidence.diffStat.trim() : "";
+  const diff = typeof evidence.diff === "string" ? evidence.diff : "";
+  const rawCov = evidence.coverage && typeof evidence.coverage === "object" ? evidence.coverage : null;
+  const linesPct = Number(rawCov?.linesPct);
+  const coverage = rawCov && Number.isFinite(linesPct)
+    ? { linesPct, linesHit: Number(rawCov.linesHit) || 0, linesFound: Number(rawCov.linesFound) || 0 }
+    : null;
+  const rawPins = Number(evidence.pinCases);
+  const pinCases = Number.isFinite(rawPins) && rawPins > 0 ? rawPins : null;
+  if (!stat && !diff && !coverage && !pinCases) return null;
+  return { stat, diff, truncated: evidence.diffTruncated === true, coverage, pinCases };
+}
+
 function proofEntry(fd, repo, sonarProject) {
   const sonar = fd?.sonar && typeof fd.sonar === "object" ? fd.sonar : {};
   const attempts = Number(fd?.attempts) || 0;
@@ -206,7 +221,8 @@ function proofEntry(fd, repo, sonarProject) {
     dashboard: typeof sonar.dashboard === "string" && isHttps(sonar.dashboard) ? sonar.dashboard : "",
     sonarText: sonarSummary(sonar),
     testsText: testsProof(fd),
-    attemptsText: attemptsSummary(fd, attempts)
+    attemptsText: attemptsSummary(fd, attempts),
+    evidence: evidenceForProof(fd?.evidence)
   };
 }
 
@@ -529,6 +545,41 @@ function prLink(url) {
   return `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 }
 
+function coverageLabel(coverage) {
+  if (!coverage) return "";
+  const pct = `${coverage.linesPct}% of lines`;
+  return coverage.linesFound > 0 ? `${pct} (${coverage.linesHit}/${coverage.linesFound})` : pct;
+}
+
+function evidenceSummary(evidence) {
+  if (!evidence) return "";
+  const parts = [];
+  if (evidence.stat) parts.push(evidence.stat.split("\n").at(-1));
+  const cov = coverageLabel(evidence.coverage);
+  if (cov) parts.push(`coverage ${cov}`);
+  if (evidence.pinCases) parts.push(`${evidence.pinCases} pin case${evidence.pinCases === 1 ? "" : "s"}`);
+  return parts.join(" · ");
+}
+
+function diffLineClass(line) {
+  if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ") || line.startsWith("index ")) return "diff-line diff-meta";
+  if (line.startsWith("@@")) return "diff-line diff-hunk";
+  if (line.startsWith("+")) return "diff-line diff-add";
+  if (line.startsWith("-")) return "diff-line diff-del";
+  return "diff-line";
+}
+
+function proofDiffHtml(evidence) {
+  if (!evidence.diff.trim()) return "";
+  const lines = evidence.diff.split("\r\n").join("\n").split("\n");
+  const shown = lines.slice(0, 300);
+  const shortened = evidence.truncated || lines.length > shown.length;
+  const body = shown.map((line) => `<span class="${diffLineClass(line)}">${escapeHtml(line) || " "}</span>`).join("\n");
+  const title = shortened ? "Final diff (shortened)" : "Final diff";
+  const note = shortened ? `<p class="diff-more">Shortened here — open the PR on GitHub for the full change.</p>` : "";
+  return `<details class="proof-diff"><summary>${title}</summary><pre class="diff-pre" tabindex="0" aria-label="Final diff"><code>${body}</code></pre>${note}</details>`;
+}
+
 function prProof(pr, proof) {
   if (!proof) return "";
   const esc = escapeHtml;
@@ -543,9 +594,13 @@ function prProof(pr, proof) {
   if (proof.sonarText) rows.push(`<div><dt>SonarQube</dt><dd>${esc(proof.sonarText)}</dd></div>`);
   if (proof.testsText) rows.push(`<div><dt>Tests</dt><dd>${esc(proof.testsText)}</dd></div>`);
   if (proof.attemptsText) rows.push(`<div><dt>Attempts</dt><dd>${esc(proof.attemptsText)}</dd></div>`);
+  const evidence = proof.evidence && typeof proof.evidence === "object" ? proof.evidence : null;
+  const evidenceText = evidenceSummary(evidence);
+  if (evidenceText) rows.push(`<div><dt>Change</dt><dd>${esc(evidenceText)}</dd></div>`);
+  const diffHtml = evidence ? proofDiffHtml(evidence) : "";
   const linksHtml = links.length ? `<p class="proof-links">${links.join("")}</p>` : "";
-  if (!linksHtml && !rows.length) return "";
-  return `<details class="pr-proof"><summary>Show proof &amp; links</summary><div class="proof-body">${linksHtml}<dl>${rows.join("")}</dl></div></details>\n`;
+  if (!linksHtml && !rows.length && !diffHtml) return "";
+  return `<details class="pr-proof"><summary>Show proof &amp; links</summary><div class="proof-body">${linksHtml}<dl>${rows.join("")}</dl>${diffHtml}</div></details>\n`;
 }
 
 function ruleLink(rule) {
@@ -892,6 +947,18 @@ mark { background: #fff3d1; color: inherit; border-radius: 3px; padding: 0 1px; 
 .proof-body dl div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; }
 .proof-body dt { color: #777164; font-weight: 700; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; padding-top: 2px; }
 .proof-body dd { margin: 0; color: #4a463e; line-height: 1.5; overflow-wrap: anywhere; }
+.proof-diff { margin: 10px 0 0; border: 1px solid #ece7dc; border-radius: 10px; background: #fff; }
+.pr-proof .proof-body .proof-diff summary { display: flex; align-items: center; gap: 6px; padding: 7px 11px; border: 0; border-radius: 10px; background: transparent; color: #555149; font-size: 12px; font-weight: 700; }
+.pr-proof .proof-diff[open] summary { border-bottom: 1px solid #ece7dc; border-radius: 10px 10px 0 0; }
+.pr-proof .proof-diff summary::before { content: "+"; font-weight: 700; line-height: 1; }
+.pr-proof .proof-diff[open] summary::before { content: "–"; }
+.diff-pre { margin: 0; padding: 9px 11px; overflow-x: auto; max-height: 340px; font: 11.5px/1.55 var(--font-mono); color: #3f3b34; white-space: pre; }
+.diff-line { display: inline-block; min-width: 100%; }
+.diff-add { color: #17603a; background: #ecf7ef; }
+.diff-del { color: #9c3324; background: #fcefec; }
+.diff-hunk { color: #4d548c; background: #f2f3fa; }
+.diff-meta { color: #8a8579; }
+.diff-more { margin: 0; padding: 6px 11px 8px; color: #777164; font-size: 11.5px; }
 .sec-timeline h2 { margin-bottom: 4px; }
 .tl-track { position: relative; height: 34px; margin-top: 30px; border-radius: 12px; background: #f1eee6; overflow: visible; }
 .tl-seg { position: absolute; top: 4px; bottom: 4px; border-radius: 3px; background: #16a866; min-width: 3px; box-shadow: inset -1px 0 0 rgba(31, 29, 26, .14); }
@@ -1038,6 +1105,15 @@ html[data-theme="dark"] .tl-seg::after { background: #f3f0e9; color: #171513; }
 html[data-theme="dark"] .tl-seg:focus-visible { outline-color: #8ab4ff; }
 html[data-theme="dark"] .pr-num a { background: #f3f0e9; border-color: #f3f0e9; color: #171513; }
 html[data-theme="dark"] .log::before { background: #37332c; }
+html[data-theme="dark"] .proof-diff { background: #26231f; border-color: #35312a; }
+html[data-theme="dark"] .pr-proof .proof-body .proof-diff summary { color: #d9d4c8; }
+html[data-theme="dark"] .pr-proof .proof-diff[open] summary { border-bottom-color: #35312a; }
+html[data-theme="dark"] .diff-pre { color: #d3cec2; }
+html[data-theme="dark"] .diff-add { color: #8ee0a6; background: #1d3326; }
+html[data-theme="dark"] .diff-del { color: #ffa898; background: #3a221d; }
+html[data-theme="dark"] .diff-hunk { color: #b3b9ff; background: #262b45; }
+html[data-theme="dark"] .diff-meta { color: #8a8579; }
+html[data-theme="dark"] .diff-more { color: #a8a295; }
 html[data-theme="dark"] .resume-key { background: #26231f; border-color: #35312a; color: #a8a295; }
 html[data-theme="dark"] .resume-raw { color: #d3cec2; }
 html[data-theme="dark"] .scariest { color: #d3cec2; }
@@ -1072,6 +1148,7 @@ html[data-theme="dark"] .pr:has(.pr-check:checked) { border-color: #7aa6ff; }
   .pr-search { min-height: 40px; }
   .picker-opt { min-height: 40px; align-items: center; }
   .pr-proof summary { min-height: 40px; }
+  .pr-proof .proof-diff summary { min-height: 0; }
   .proof-body dl div { grid-template-columns: 1fr; gap: 2px; }
   .tl-seg::after { white-space: normal; width: max-content; max-width: 72vw; text-align: center; }
   .view-controls { margin-left: 0; width: 100%; }

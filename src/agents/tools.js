@@ -1,7 +1,8 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { tool } from "@future-agi/omega-core";
+import { buildEvidence, stubEvidence } from "../evidence.js";
 import { checkDiff } from "../guard.js";
 import { fixWithTirion, testFileFor } from "../live/fixer.js";
 import { relatedTests, runRelated, runTestFile, runTestsThrice } from "../live/gatekeeper.js";
@@ -125,6 +126,7 @@ export function createTools(config, findingsByKey, ctx) {
       if (config.mode !== "live") {
         await stubWork("gatekeeper", "run_tests", key, attempt > 1 ? { attempt } : {});
         if (attempt <= (config.stubReject[key] ?? 0)) throw reject(key, attempt, "verify", "gate", `stub rejection ${attempt}`);
+        ctx.patch(key, { evidence: stubEvidence(f, "// swallowed error (stub)", ["log.warn({ err: error }, 'surfaced');", "throw error;"]) });
         return { key, attempt, passed: true, runs: 3 };
       }
       effect("gatekeeper", "run_tests", key, { phase: "start", attempt });
@@ -132,13 +134,9 @@ export function createTools(config, findingsByKey, ctx) {
       const base = await git(config.targetDir, "rev-parse", "--abbrev-ref", "HEAD");
       const testFile = testFileFor(key);
 
-      const guard = checkDiff({
-        allowed: [f.file, testFile],
-        testFiles: [testFile],
-        changed: await changedFiles(dir, base),
-        diff: await diffText(dir, base),
-        maxSourceLines: config.maxSourceDiffLines
-      });
+      const files = await changedFiles(dir, base);
+      const diff = await diffText(dir, base);
+      const guard = checkDiff({ allowed: [f.file, testFile], testFiles: [testFile], changed: files, diff, maxSourceLines: config.maxSourceDiffLines });
       if (!existsSync(join(dir, testFile))) guard.violations.push(`the required test file ${testFile} does not exist`);
       if (guard.violations.length) {
         effect("gatekeeper", "run_tests", key, { phase: "end", attempt, passed: false, guard: guard.violations });
@@ -157,6 +155,7 @@ export function createTools(config, findingsByKey, ctx) {
         const details = broken.map((r) => [`${r.file}: ${r.newFailures.join(", ")}`, r.tail ?? ""].join("\n")).join("\n");
         throw reject(key, attempt, "tests", "gate", `regression in ${broken.map((r) => r.file).join(", ")}`, `Existing tests now fail (they pass on the base):\n${details}`);
       }
+      ctx.patch(key, { evidence: buildEvidence({ diff, diffStat: await diffStat(dir, base), filesChanged: files, lcovText: readCoverage(lcovFor(key)) }) });
       return { key, attempt, passed, testFile, ...tests };
     }
   });
@@ -226,6 +225,7 @@ export function createTools(config, findingsByKey, ctx) {
 }
 
 const attemptSuffix = (attempt) => (attempt > 1 ? ` (attempt ${attempt})` : "");
+const readCoverage = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 const describeCondition = (c) => `${c.metric}=${c.actual} (threshold ${c.threshold})`;
 
 function relatedSummary(related) {

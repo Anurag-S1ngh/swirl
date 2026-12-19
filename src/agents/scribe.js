@@ -49,6 +49,10 @@ export async function writeMorningReport(config, ledger, runLogFile, { project =
 }
 
 async function writeProse(config, facts, ledger) {
+  // Proofs carry the captured diff (large); the Scribe only needs the numbers and one-line summaries.
+  const brief = { ...facts };
+  delete brief.proofs;
+  delete brief.timeline;
   const fixed = facts.prs.map((p) => {
     const f = ledger.queue.find((q) => q.key === p.key);
     return { key: p.key, file: p.file, line: p.line, rule: p.rule, message: f?.message, strategy: p.strategy, summary: p.summary };
@@ -57,7 +61,7 @@ async function writeProse(config, facts, ledger) {
 Write the human part of this morning's report. Use ONLY the facts below; do not invent numbers.
 
 Facts (JSON):
-${JSON.stringify({ ...facts, prs: fixed }, null, 1).slice(0, 12000)}
+${JSON.stringify({ ...brief, prs: fixed }, null, 1).slice(0, 12000)}
 
 1. "summary": 2-3 plain sentences for the engineer who reads this over coffee: what got fixed, what needs them, anything odd.
 2. "scariest": from the fixed findings, pick the one whose silent failure would hurt users most and say in one or two

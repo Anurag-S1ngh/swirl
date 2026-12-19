@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Night shift supervisor: runs the shift and, if the process dies (crash, OOM, kill -9), starts it
 # again. Every restart resumes from the ledger and checkpoints, so nothing finished is redone.
-# It stops when the ledger says the shift is finished, or after too many restarts in a row.
+# It stops when the ledger says the shift is finished, after too many restarts in a row, or when
+# an operator requests a graceful stop (`npm run stop`: STOP sentinel + SIGTERM; the shift finishes
+# its in-flight step, writes the report and exits 0 without being restarted here).
 #
 #   SWIRL_MODE=live SWIRL_DUTY_HOURS=6.5 scripts/night-shift.sh
 #
@@ -26,6 +28,10 @@ finished() {
 while true; do
   node src/shift.js
   code=$?
+  if [[ -f "$STATE_DIR/STOP" ]]; then
+    echo "night-shift: stopped gracefully on request (STOP sentinel present)"
+    exit 0
+  fi
   if [[ "$code" -eq 0 ]] && finished; then
     echo "night-shift: shift finished"
     exit 0
