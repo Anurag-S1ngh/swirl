@@ -52,6 +52,47 @@ function readWatchdogState(stateDir) {
   }
 }
 
+function isOperatorPaused(config) {
+  return isPaused(config.stateDir) && !pauseReason(config.stateDir).startsWith("watchdog");
+}
+
+function watchdogLog(config, shiftId, event, data) {
+  const log = createRunLog(config.runsDir, shiftId, { echo: false, secrets: [config.sonar?.token] });
+  log.log(event, { agent: "watchdog", ...data });
+}
+
+/** Fresh heartbeat: clear any stall memory, log recovery and release the watchdog's own pause. */
+function finishHealthy(config, { lock, latest, ageMinutes }) {
+  const stateFile = watchdogStateFile(config.stateDir);
+  if (existsSync(stateFile)) {
+    rmSync(stateFile, { force: true });
+    watchdogLog(config, latest.shiftId, "watchdog.recovered", { minutes: ageMinutes, message: `log heartbeat resumed (last shift event ${ageMinutes} min ago)` });
+    if (isPaused(config.stateDir) && pauseReason(config.stateDir).startsWith("watchdog")) clearPause(config.stateDir);
+  }
+  return { state: "healthy", ok: true, ageMinutes, pid: lock.pid, logFile: latest.shiftId, message: `log heartbeat ${ageMinutes} min old` };
+}
+
+/** Stalled heartbeat: alert once, pause, and remember the stalled event so ticks do not spam. */
+async function handleStall(config, { project, now, notify, lock, latest, lastTs, ageMinutes }) {
+  const previous = readWatchdogState(config.stateDir);
+  if (previous?.since === lastTs && previous?.logFile === latest.shiftId) {
+    if (!isPaused(config.stateDir)) requestPause(config.stateDir, "watchdog: no log heartbeat");
+    return { state: "stalled", ok: false, alreadyAlerted: true, ageMinutes, pid: lock.pid, logFile: latest.shiftId, message: `still stalled (no shift event for ${ageMinutes} min)` };
+  }
+  if (!isPaused(config.stateDir)) requestPause(config.stateDir, `watchdog: no log event for ${ageMinutes} min (pid ${lock.pid})`);
+  watchdogLog(config, latest.shiftId, "watchdog.stall", {
+    pid: lock.pid,
+    ageMinutes,
+    since: lastTs,
+    thresholdMin: Number(config.watchdogStallMinutes) || 0,
+    message: `no shift event for ${ageMinutes} min — paused and alerted`
+  });
+  writeFileSync(watchdogStateFile(config.stateDir), JSON.stringify({ since: lastTs, logFile: latest.shiftId, alertedAt: new Date(now).toISOString(), ageMinutes }, null, 2));
+  const message = `No shift log event for ${ageMinutes} min (pid ${lock.pid}, last ${lastTs}). PAUSE sentinel set — check the process, then \`npm run unpause\` to continue or \`npm run stop\` to finish gracefully.`;
+  const webhook = await notify(config.webhookUrl, project, "stalled", message);
+  return { state: "stalled", ok: false, alreadyAlerted: false, ageMinutes, pid: lock.pid, logFile: latest.shiftId, webhook, message };
+}
+
 /**
  * One watchdog tick: if a shift holds the lock and its newest non-watchdog log event is older
  * than watchdogStallMinutes, set the PAUSE sentinel, append watchdog.stall once, ping the
@@ -61,8 +102,7 @@ function readWatchdogState(stateDir) {
 export async function runWatchdogOnce(config, { project = "Shift", now = Date.now(), notify = notifyLifecycle } = {}) {
   const lock = activeLock(config.stateDir);
   if (!lock) return { state: "idle", ok: true, message: "no running shift (no live lock)" };
-  // An operator/circuit pause is deliberate: a quiet log is expected, not a stall.
-  if (isPaused(config.stateDir) && !pauseReason(config.stateDir).startsWith("watchdog")) {
+  if (isOperatorPaused(config)) {
     return { state: "paused", ok: true, pid: lock.pid, message: "shift is paused (PAUSE sentinel set); not counted as a stall" };
   }
   const latest = latestLog(config.runsDir);
@@ -73,30 +113,8 @@ export async function runWatchdogOnce(config, { project = "Shift", now = Date.no
   const stallMs = Math.max(0, Number(config.watchdogStallMinutes) || 0) * 60_000;
   const ageMs = Math.max(0, now - lastMs);
   const ageMinutes = Math.round(ageMs / 60_000);
-  const stateFile = watchdogStateFile(config.stateDir);
-  if (stallMs <= 0 || ageMs < stallMs) {
-    const wasStalled = existsSync(stateFile);
-    rmSync(stateFile, { force: true });
-    if (wasStalled) {
-      const log = createRunLog(config.runsDir, latest.shiftId, { echo: false, secrets: [config.sonar?.token] });
-      log.log("watchdog.recovered", { agent: "watchdog", minutes: ageMinutes, message: `log heartbeat resumed (last shift event ${ageMinutes} min ago)` });
-      // Release the watchdog's own PAUSE so the shift continues; never touch an operator/circuit pause.
-      if (isPaused(config.stateDir) && pauseReason(config.stateDir).startsWith("watchdog")) clearPause(config.stateDir);
-    }
-    return { state: "healthy", ok: true, ageMinutes, pid: lock.pid, logFile: latest.shiftId, message: `log heartbeat ${ageMinutes} min old` };
-  }
-  const previous = readWatchdogState(config.stateDir);
-  if (previous?.since === lastTs && previous?.logFile === latest.shiftId) {
-    if (!isPaused(config.stateDir)) requestPause(config.stateDir, "watchdog: no log heartbeat");
-    return { state: "stalled", ok: false, alreadyAlerted: true, ageMinutes, pid: lock.pid, logFile: latest.shiftId, message: `still stalled (no shift event for ${ageMinutes} min)` };
-  }
-  if (!isPaused(config.stateDir)) requestPause(config.stateDir, `watchdog: no log event for ${ageMinutes} min (pid ${lock.pid})`);
-  const log = createRunLog(config.runsDir, latest.shiftId, { echo: false, secrets: [config.sonar?.token] });
-  log.log("watchdog.stall", { agent: "watchdog", pid: lock.pid, ageMinutes, since: lastTs, thresholdMin: Number(config.watchdogStallMinutes) || 0, message: `no shift event for ${ageMinutes} min — paused and alerted` });
-  writeFileSync(stateFile, JSON.stringify({ since: lastTs, logFile: latest.shiftId, alertedAt: new Date(now).toISOString(), ageMinutes }, null, 2));
-  const message = `No shift log event for ${ageMinutes} min (pid ${lock.pid}, last ${lastTs}). PAUSE sentinel set — check the process, then \`npm run unpause\` to continue or \`npm run stop\` to finish gracefully.`;
-  const webhook = await notify(config.webhookUrl, project, "stalled", message);
-  return { state: "stalled", ok: false, alreadyAlerted: false, ageMinutes, pid: lock.pid, logFile: latest.shiftId, webhook, message };
+  if (stallMs <= 0 || ageMs < stallMs) return finishHealthy(config, { lock, latest, ageMinutes });
+  return handleStall(config, { project, now, notify, lock, latest, lastTs, ageMinutes });
 }
 
 export function renderWatchdog(result, project = "Shift") {

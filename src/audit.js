@@ -230,13 +230,21 @@ export function checkReport({ runsDir, shiftId, logSha, expected, derived }) {
   return { id: "report", status: "ok", detail: `HTML fingerprint matches run log (${logSha.slice(0, 12)}…) · ${expected.length} PR card(s) & links match` };
 }
 
+function firstCount(text, patterns) {
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
 export function diffStatNumbers(stat) {
   const text = String(stat ?? "");
-  const files = /(\d+) files? changed/.exec(text);
-  if (!files) return null;
-  const add = /(\d+) insertions?\(\+\)/.exec(text);
-  const del = /(\d+) deletions?\(-\)/.exec(text);
-  return { files: Number(files[1]), additions: add ? Number(add[1]) : 0, deletions: del ? Number(del[1]) : 0 };
+  const files = firstCount(text, [/(\d+) files changed/, /(\d+) file changed/]);
+  if (files === null) return null;
+  const additions = firstCount(text, [/(\d+) insertions\(\+\)/, /(\d+) insertion\(\+\)/]) ?? 0;
+  const deletions = firstCount(text, [/(\d+) deletions\(-\)/, /(\d+) deletion\(-\)/]) ?? 0;
+  return { files, additions, deletions };
 }
 
 function compareGithubEvidence(pr, found, soft) {
@@ -276,23 +284,40 @@ function checkSonarProof(item, entry, issues) {
   if (Array.isArray(sonar.newIssues) && sonar.newIssues.length > 0) issues.push(`${item.key}: ledger sonar verdict records ${sonar.newIssues.length} new issue(s)`);
 }
 
-function checkEvidenceShape(item, evidence, issues) {
+function checkEvidenceFiles(item, evidence, issues) {
   const files = Array.isArray(evidence.filesChanged) ? evidence.filesChanged.filter((file) => typeof file === "string" && file) : [];
   if (!files.length) issues.push(`${item.key}: evidence lists no changed files`);
   if (!files.includes(item.file)) issues.push(`${item.key}: evidence filesChanged does not include ${item.file}`);
   const diff = typeof evidence.diff === "string" ? evidence.diff : "";
-  if (!diff.trim()) issues.push(`${item.key}: evidence has no diff`);
-  else if (!evidence.diffTruncated) {
+  if (!diff.trim()) {
+    issues.push(`${item.key}: evidence has no diff`);
+    return files;
+  }
+  if (!evidence.diffTruncated) {
     for (const file of files) if (!diff.includes(file)) issues.push(`${item.key}: evidence diff does not mention ${file}`);
   }
+  return files;
+}
+
+function checkEvidenceStat(item, evidence, files, issues) {
   const expected = diffStatNumbers(evidence.diffStat);
-  if (!expected) issues.push(`${item.key}: evidence diffStat is missing or unparsable`);
-  else if (files.length && expected.files !== files.length) issues.push(`${item.key}: diffStat says ${expected.files} file(s), filesChanged lists ${files.length}`);
-  const cov = evidence.coverage;
-  if (cov != null) {
-    const bad = typeof cov !== "object" || !Number.isFinite(cov.linesPct) || cov.linesPct < 0 || cov.linesPct > 100 || !Number.isFinite(cov.linesHit) || !Number.isFinite(cov.linesFound) || cov.linesHit > cov.linesFound;
-    if (bad) issues.push(`${item.key}: evidence coverage is malformed`);
+  if (!expected) {
+    issues.push(`${item.key}: evidence diffStat is missing or unparsable`);
+    return;
   }
+  if (files.length && expected.files !== files.length) issues.push(`${item.key}: diffStat says ${expected.files} file(s), filesChanged lists ${files.length}`);
+}
+
+function coverageMalformed(cov) {
+  const badRange = typeof cov !== "object" || cov === null || !Number.isFinite(cov.linesPct) || cov.linesPct < 0 || cov.linesPct > 100;
+  const badCounts = !Number.isFinite(cov?.linesHit) || !Number.isFinite(cov?.linesFound) || cov.linesHit > cov.linesFound;
+  return badRange || badCounts;
+}
+
+function checkEvidenceShape(item, evidence, issues) {
+  const files = checkEvidenceFiles(item, evidence, issues);
+  checkEvidenceStat(item, evidence, files, issues);
+  if (evidence.coverage != null && coverageMalformed(evidence.coverage)) issues.push(`${item.key}: evidence coverage is malformed`);
 }
 
 /** Deep proof check: every opened PR's ledger proof fields must be internally consistent. */

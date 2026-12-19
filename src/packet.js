@@ -181,9 +181,19 @@ export function renderReviewPacket(packet) {
   if (packet.strategy) lines.push(`- **Strategy:** ${fenced(packet.strategy)}`);
   lines.push(`- **Summary:** ${changed}`);
   if (packet.costUsd) lines.push(`- **Recorded spend:** $${packet.costUsd.toFixed(2)}`);
-  lines.push("", "## Proof", "", ...testProofLines(packet), ...sonarProofLines(packet), ...evidenceLines(packet));
-  lines.push(...diffSection(packet));
-  lines.push("", "## Reviewer checklist", "", ...checklistLines(packet));
+  lines.push(
+    "",
+    "## Proof",
+    "",
+    ...testProofLines(packet),
+    ...sonarProofLines(packet),
+    ...evidenceLines(packet),
+    ...diffSection(packet),
+    "",
+    "## Reviewer checklist",
+    "",
+    ...checklistLines(packet)
+  );
   return `${lines.join("\n")}\n`;
 }
 

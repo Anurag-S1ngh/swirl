@@ -1,8 +1,8 @@
-import { readJson } from "./store.js";
-import { requeueForRetry, RETRYABLE } from "./requeue.js";
+import { requeueForRetry } from "./requeue.js";
 import { runShift } from "./shift.js";
+import { readJson } from "./store.js";
 
-export { requeueForRetry, RETRYABLE };
+export { RETRYABLE, requeueForRetry } from "./requeue.js";
 
 const VALUE_FLAGS = { "--attempts": "attempts", "--max-lines": "maxLines", "--budget": "budget", "--note": "note", "--strategy": "strategy" };
 const FILTER_FLAGS = { "--failed": "failed", "--skipped": "skipped", "--reverted": "reverted" };

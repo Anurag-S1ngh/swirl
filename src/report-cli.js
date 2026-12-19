@@ -29,8 +29,9 @@ export async function regenerateReport(config, { project } = {}) {
 
 export function renderReportResult(result) {
   const rel = (file) => relative(process.cwd(), file) || file;
+  const prefix = result.project ? result.project + " " : "";
   return [
-    `${result.project ? `${result.project} ` : ""}report regenerated · ${result.shiftId}`,
+    `${prefix}report regenerated · ${result.shiftId}`,
     `  HTML: ${rel(result.htmlFile)}`,
     `  Markdown: ${rel(result.markdownFile)}`,
     "  Deterministic render (no model call). Old audit attestation removed — run `npm run audit -- --write` then `npm run index` to re-seal."

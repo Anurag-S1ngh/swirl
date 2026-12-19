@@ -190,7 +190,8 @@ class Shift {
     if (!this.pauseRequested() || this.stopRequested()) return;
     const where = this.where(finding);
     const why = pauseReason(this.config.stateDir);
-    const message = `Paused at ${where}${why ? ` — ${why}` : ""}`;
+    const reasonPart = why ? " — " + why : "";
+    const message = `Paused at ${where}${reasonPart}`;
     const base = { agent: "shift", key: finding?.key, position: finding ? this.position(finding) : undefined };
     this.log("shift.paused", { ...base, reason: why || undefined, message });
     await this.notify("paused", message);

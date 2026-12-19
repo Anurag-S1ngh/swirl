@@ -4,24 +4,31 @@ import { createRunLog } from "./runlog.js";
 import { readJson, writeJsonAtomic } from "./store.js";
 
 const FINISHED = new Set(["pr_opened", "skipped", "failed", "reverted"]);
-const VALUE_FLAGS = { "--reason": "reason" };
+
+function addCancelKeys(keys, raw) {
+  for (const key of raw.split(",").map((item) => item.trim()).filter(Boolean)) {
+    if (!keys.includes(key)) keys.push(key);
+  }
+}
+
+function cancelValue(argv, index, flag) {
+  const value = argv[index + 1];
+  if (value === undefined || value.startsWith("--")) throw new Error(`${flag} needs a value`);
+  return value;
+}
 
 /** Parse `<key...> [--reason text]`. */
 export function parseCancelArgs(argv) {
   const parsed = { keys: [], reason: "cancelled by operator" };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (Object.hasOwn(VALUE_FLAGS, arg)) {
-      const value = argv[i + 1];
-      if (value === undefined || value.startsWith("--")) throw new Error(`${arg} needs a value`);
-      parsed.reason = value;
+    if (arg === "--reason") {
+      parsed.reason = cancelValue(argv, i, arg);
       i += 1;
     } else if (arg.startsWith("--")) {
       throw new Error(`unknown flag ${arg}`);
     } else {
-      for (const key of arg.split(",").map((item) => item.trim()).filter(Boolean)) {
-        if (!parsed.keys.includes(key)) parsed.keys.push(key);
-      }
+      addCancelKeys(parsed.keys, arg);
     }
   }
   if (!parsed.keys.length) throw new Error("usage: npm run cancel -- <key...> [--reason text]");

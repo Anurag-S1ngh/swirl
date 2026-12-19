@@ -14,17 +14,23 @@ import { loadConfig } from "../src/config.js";
 import { buildReviewPacket, collectReviewPackets, renderPacketBundle, renderReviewPacket } from "../src/packet.js";
 import { readJson } from "../src/store.js";
 
+const PACKET_FLAGS = new Set(["--all", "--write", "--json"]);
+
+function addPacketKeys(keys, raw) {
+  for (const key of raw.split(",").map((item) => item.trim()).filter(Boolean)) {
+    if (!keys.includes(key)) keys.push(key);
+  }
+}
+
 function parseArgs(argv) {
   const parsed = { all: false, write: false, json: false, keys: [] };
   for (const arg of argv) {
-    if (arg === "--all") parsed.all = true;
-    else if (arg === "--write") parsed.write = true;
-    else if (arg === "--json") parsed.json = true;
-    else if (arg.startsWith("--")) throw new Error(`unknown flag ${arg}`);
-    else {
-      for (const key of arg.split(",").map((item) => item.trim()).filter(Boolean)) {
-        if (!parsed.keys.includes(key)) parsed.keys.push(key);
-      }
+    if (PACKET_FLAGS.has(arg)) {
+      parsed[arg.slice(2)] = true;
+    } else if (arg.startsWith("--")) {
+      throw new Error(`unknown flag ${arg}`);
+    } else {
+      addPacketKeys(parsed.keys, arg);
     }
   }
   if (parsed.all && parsed.keys.length) throw new Error("use either --all or explicit keys, not both");
