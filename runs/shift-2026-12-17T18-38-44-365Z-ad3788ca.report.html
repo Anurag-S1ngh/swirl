@@ -222,7 +222,12 @@ footer { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line);
 .pr-head { justify-content: flex-start; }
 .pr-key { margin-left: auto; }
 .pr-pick { display: inline-flex; align-items: center; margin-right: 2px; }
-.pr-check { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+.pr-check { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; margin: 0; display: inline-grid; place-content: center; border: 1.5px solid #c9c3b6; border-radius: 6px; background: #fff; cursor: pointer; transition: border-color .15s ease, background-color .15s ease; }
+.pr-check:hover { border-color: var(--ink); }
+.pr-check::after { content: ""; width: 10px; height: 5px; border-left: 2.2px solid #fff; border-bottom: 2.2px solid #fff; transform: translateY(-1px) rotate(-45deg) scale(0); transition: transform .12s ease; }
+.pr-check:checked { background: #3f7cff; border-color: #3f7cff; }
+.pr-check:checked::after { transform: translateY(-1px) rotate(-45deg) scale(1); }
+.pr:has(.pr-check:checked) { border-color: #3f7cff; }
 a.pr-rule { text-decoration: none; }
 a.pr-rule:hover { text-decoration: underline; text-underline-offset: 2px; }
 .pr-list.is-compact { gap: 8px; }
@@ -305,6 +310,11 @@ html[data-theme="dark"] .bd-col h3, html[data-theme="dark"] .bd-count, html[data
 html[data-theme="dark"] .pr-bulk { background: #f3f0e9; color: #171513; }
 html[data-theme="dark"] .pr-bulk .chip { border-color: rgba(23, 21, 19, .3); color: #171513; }
 html[data-theme="dark"] .bd-bar { background: #2a2722; }
+html[data-theme="dark"] .pr-check { background: #1f1d19; border-color: #57524a; }
+html[data-theme="dark"] .pr-check:hover { border-color: #b9b3a5; }
+html[data-theme="dark"] .pr-check:checked { background: #7aa6ff; border-color: #7aa6ff; }
+html[data-theme="dark"] .pr-check::after { border-left-color: #141311; border-bottom-color: #141311; }
+html[data-theme="dark"] .pr:has(.pr-check:checked) { border-color: #7aa6ff; }
 @media (max-width: 760px) {
   main { padding: 36px 16px 52px; }
   .stats { gap: 12px; }
