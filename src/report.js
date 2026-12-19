@@ -581,7 +581,7 @@ function prItem(pr, index, proof) {
   const haystack = `${loc} ${pr.key} ${pr.rule || ""} ${strategy} ${pr.summary || ""} ${prNumber(pr.url)}`.toLowerCase();
   const pickLabel = prNumber(pr.url) ? `PR ${esc(prNumber(pr.url))}` : esc(pr.key);
   return `<li class="pr" data-key="${esc(pr.key)}" data-strategy="${esc(strategy)}" data-attempts="${esc(pr.attempts)}" data-cost="${esc(costAttr)}" data-file="${esc(loc)}" data-rule="${esc(pr.rule || "")}" data-url="${esc(safeUrl)}" data-pr="${esc(prNumber(pr.url))}" data-order="${index}" data-search="${esc(haystack)}">
-<div class="pr-head"><label class="pr-pick"><input type="checkbox" class="pr-check" aria-label="Select ${pickLabel}"></label><span class="pr-num">${prLink(pr.url)}</span><button type="button" class="pr-key" data-copy="${esc(pr.key)}" data-label="${esc(pr.key)}" title="Copy finding key" aria-label="Copy finding key ${esc(pr.key)}">${esc(pr.key)}</button></div>
+<div class="pr-head"><label class="pr-pick"><input type="checkbox" class="pr-check" aria-label="Select ${pickLabel}"><svg class="pr-check-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.4 8.4l3 3 6.2-6.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></label><span class="pr-num">${prLink(pr.url)}</span><button type="button" class="pr-key" data-copy="${esc(pr.key)}" data-label="${esc(pr.key)}" title="Copy finding key" aria-label="Copy finding key ${esc(pr.key)}">${esc(pr.key)}</button></div>
 ${fileHtml}
 <div class="pr-tags">${ruleLink(pr.rule)}<span class="pill ${attemptTone}">${attempts}</span><span class="pill ${strategyTone}">${esc(strategy)}</span>${costHtml}</div>
 <p class="pr-summary">${esc(pr.summary || "—")}</p>
@@ -900,12 +900,13 @@ footer { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line);
 .pr-head { justify-content: flex-start; }
 .pr-key { margin-left: auto; }
 .pr-pick { display: inline-flex; align-items: center; margin-right: 2px; }
-.pr-check { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; margin: 0; display: inline-grid; place-content: center; border: 1.5px solid #c9c3b6; border-radius: 6px; background: #fff; cursor: pointer; transition: border-color .15s ease, background-color .15s ease; }
+.pr-check { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; margin: 0; border: 1.5px solid #c9c3b6; border-radius: 6px; background: #fff; cursor: pointer; transition: border-color .15s ease, background-color .15s ease; }
 .pr-check:hover { border-color: var(--ink); }
-.pr-check::after { content: ""; width: 10px; height: 5px; border-left: 2.2px solid #fff; border-bottom: 2.2px solid #fff; transform: translateY(-1px) rotate(-45deg) scale(0); transition: transform .12s ease; }
 .pr-check:checked { background: #3f7cff; border-color: #3f7cff; }
-.pr-check:checked::after { transform: translateY(-1px) rotate(-45deg) scale(1); }
 .pr:has(.pr-check:checked) { border-color: #3f7cff; }
+.pr-pick { position: relative; }
+.pr-check-icon { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; color: #fff; transform: translate(-50%, -50%) scale(.55); opacity: 0; pointer-events: none; transition: opacity .12s ease, transform .12s ease; }
+.pr-check:checked + .pr-check-icon { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 a.pr-rule { text-decoration: none; }
 a.pr-rule:hover { text-decoration: underline; text-underline-offset: 2px; }
 .pr-list.is-compact { gap: 8px; }
@@ -991,7 +992,7 @@ html[data-theme="dark"] .bd-bar { background: #2a2722; }
 html[data-theme="dark"] .pr-check { background: #1f1d19; border-color: #57524a; }
 html[data-theme="dark"] .pr-check:hover { border-color: #b9b3a5; }
 html[data-theme="dark"] .pr-check:checked { background: #7aa6ff; border-color: #7aa6ff; }
-html[data-theme="dark"] .pr-check::after { border-left-color: #141311; border-bottom-color: #141311; }
+html[data-theme="dark"] .pr-check-icon { color: #141311; }
 html[data-theme="dark"] .pr:has(.pr-check:checked) { border-color: #7aa6ff; }
 @media (max-width: 760px) {
   main { padding: 36px 16px 52px; }
