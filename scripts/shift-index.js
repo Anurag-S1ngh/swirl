@@ -142,31 +142,16 @@ function shiftCard(shift, latest, prev) {
 </li>`;
 }
 
-function sparkline(values) {
-  if (values.length < 2) return "";
-  const max = Math.max(...values, 1);
-  const width = 120;
-  const height = 28;
-  const pad = 4;
-  const step = (width - pad * 2) / (values.length - 1);
-  const points = values.map((v, i) => `${Math.round(pad + i * step)},${Math.round(height - pad - (v / max) * (height - pad * 2))}`);
-  const last = points.at(-1).split(",");
-  return `<svg class="spark" viewBox="0 0 ${width} ${height}" role="img" aria-label="PRs per shift"><polyline points="${points.join(" ")}" fill="none" stroke="#16a866" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${last[0]}" cy="${last[1]}" r="3" fill="#16a866"/></svg>`;
-}
-
 function totalsHtml(sorted) {
   const totalPrs = sorted.reduce((sum, s) => sum + s.stats.fixed, 0);
   const totalCost = sorted.reduce((sum, s) => sum + parseCost(s.stats.cost), 0);
   const avg = totalPrs ? totalCost / totalPrs : 0;
-  const chrono = sorted.slice().reverse();
-  const spark = sparkline(chrono.map((s) => s.stats.fixed));
-  const sparkHtml = spark ? `<div class="spark-wrap">${spark}<span>PRs per shift</span></div>` : "";
   return `<div class="totals">
 <div class="total"><b>${sorted.length}</b><span>shift${sorted.length === 1 ? "" : "s"}</span></div>
 <div class="total"><b>${totalPrs}</b><span>PRs opened</span></div>
 <div class="total"><b>$${totalCost.toFixed(2)}</b><span>total estimated cost</span></div>
 <div class="total"><b>$${avg.toFixed(2)}</b><span>avg per PR</span></div>
-${sparkHtml}</div>`;
+</div>`;
 }
 
 const STYLE = `
@@ -182,8 +167,6 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .total { display: flex; flex-direction: column; gap: 1px; }
 .total b { font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Segoe UI", system-ui, sans-serif; font-size: 22px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .total span { font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
-.spark-wrap { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 11px; font-weight: 600; color: var(--muted); }
-.spark { width: 120px; height: 28px; display: block; }
 .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
 .shift { background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 20px 22px; box-shadow: 0 1px 0 rgba(31, 29, 26, .02), 0 24px 48px -38px rgba(31, 29, 26, .25); }
 .shift-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
@@ -209,7 +192,6 @@ footer { margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--line);
   main { padding: 36px 16px 52px; }
   .shift { padding: 18px 16px; border-radius: 20px; }
   .shift-dur { margin-left: 0; }
-  .spark-wrap { margin-left: 0; }
 }
 `.trim();
 
